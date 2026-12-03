@@ -28,6 +28,7 @@ export interface MinerContribution {
   funded_runs: number
   earned_quote_microusd: string
   payout_status: 'confirmed' | 'pending' | 'unavailable'
+  payout_reason?: 'settlement_under_review'
 }
 
 export type LatestPayout =
