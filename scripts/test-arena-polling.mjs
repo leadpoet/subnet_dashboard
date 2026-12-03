@@ -188,6 +188,12 @@ try {
   feed = { miners: [{ ...record, payout_status: 'unavailable', paid_alpha_rao: null }], next: null, latest_payout: { status: 'unavailable' } }
   await advance(60_000)
   assert.ok(table().includes('Unavailable') && table().includes('$0.058178') && !table().includes('0 α'))
+  assert.ok(!table().includes('Settlement history under review'))
+  feed = { miners: [{ ...record, payout_status: 'unavailable', paid_alpha_rao: null,
+    payout_reason: 'settlement_under_review' }], next: null, latest_payout: payout }
+  await advance(60_000)
+  assert.ok(table().includes('Settlement history under review'))
+  assert.ok(table().includes('0.03419%') && !table().includes('0 α'))
   feed = { miners: [record], next: null, latest_payout: { status: 'none' } }
   await advance(60_000)
   assert.ok(table().includes('No payouts yet') && !table().includes('0%'))

@@ -64,6 +64,8 @@ export function MinerContributions({ active }: { active: boolean }) {
         <td className="align-top lg:py-5"><span className={mobileLabel}>On-chain share</span>
           {shareLabel(miner, payout)}
           {miner.payout_status === 'pending' && <span className="mt-1 block text-xs text-[var(--muted)]">Awaiting settlement</span>}
+          {miner.payout_status === 'unavailable' && miner.payout_reason === 'settlement_under_review' &&
+            <span className="mt-1 block text-xs text-[var(--muted)]">Settlement history under review</span>}
         </td>
       </tr>)}</tbody>
     </table> : <p role="status" className="mt-5 border-y border-[var(--line)] py-5 text-sm text-[var(--muted)]">
