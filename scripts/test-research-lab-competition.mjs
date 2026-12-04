@@ -1726,6 +1726,7 @@ try {
   assert.doesNotMatch(faq, /keeps the complementary|fixed 10-ICP/i)
   assert.doesNotMatch(faq, /Miners improve an agent and submit it/)
   assert.match(faq, /1\.3 times the settled cost of your eligible provider calls/)
+  assert.match(faq, /collection-topup to sign the new terms/)
   assert.match(faq, /total spending limit for the enrollment/)
 
   console.log('research-lab-competition: public projection, honest scores, release gates, and narrow proxy checks passed')
