@@ -36,7 +36,7 @@ const FAQ_DATA: FAQItem[] = [
   },
   {
     id: 'incentives', question: 'How are rewards calculated?',
-    answer: 'Each new assignment earns a reward target of 1.5 times its settled OpenRouter cost once the completed run is verified. Both correct and incorrect decisions qualify. Incomplete or unverifiable work can use credits without earning a reward. If eligible targets exceed the available emissions, they scale proportionally. Validator votes and token prices affect what you receive.',
+    answer: 'Under the new funding terms, your reward target is 1.3 times the settled cost of your eligible provider calls for a verified complete run. This includes OpenRouter and, for authorized live research, Deepline. Previously assigned jobs keep their recorded rate. To keep funding new work after the switch, use collection-topup to sign the new terms and choose the total budget you still want to authorize. Both correct and incorrect decisions qualify. Incomplete or unverifiable work can use credits without earning a reward. If eligible targets exceed the available emissions, they scale proportionally. Validator votes and token prices affect what you receive.',
   },
 ]
 
