@@ -1,11 +1,8 @@
 'use client'
 
-import { useState, useId, useEffect, useCallback } from 'react'
-import {
-  ChevronDown,
-} from 'lucide-react'
-import { cn } from '@/lib/utils'
-import { ENROLLMENT_GUIDE, SALES_AGENT } from '@/lib/collection'
+import { useEffect } from 'react'
+import { ChevronDown } from 'lucide-react'
+import { ENROLLMENT_GUIDE, KEY_PRIVACY_NOTICE, SALES_AGENT } from '@/lib/collection'
 
 interface FAQItem {
   id: string
@@ -24,7 +21,7 @@ const FAQ_DATA: FAQItem[] = [
   },
   {
     id: 'keys', question: 'Which OpenRouter keys do I need?',
-    answer: 'Create a dedicated, funded OpenRouter API key and a read-only management key in the same workspace. Enter both through the miner CLI. The gateway uses the management key to verify ownership and settings, and stores the funding key encrypted.',
+    answer: `Create a dedicated, funded OpenRouter API key and a read-only management key in the same workspace. Enter both through the miner CLI. The gateway uses the management key to verify ownership and settings, and stores the funding key encrypted.\n\n${KEY_PRIVACY_NOTICE}`,
   },
   {
     id: 'spending', question: 'How do I limit or stop spending?',
@@ -39,13 +36,6 @@ const FAQ_DATA: FAQItem[] = [
     answer: 'Under the new funding terms, your reward target is 1.3 times the settled cost of your eligible provider calls for a verified complete run. This includes OpenRouter and, for authorized live research, Deepline. Previously assigned jobs keep their recorded rate. To keep funding new work after the switch, use collection-topup to sign the new terms and choose the total budget you still want to authorize. Both correct and incorrect decisions qualify. Incomplete or unverifiable work can use credits without earning a reward. If eligible targets exceed the available emissions, they scale proportionally. Validator votes and token prices affect what you receive.',
   },
 ]
-
-/** When true, multiple FAQ items can be open simultaneously. */
-const ALLOW_MULTIPLE_OPEN = false
-
-/* ============================================================
- * Helpers
- * ============================================================ */
 
 /** Compose Google FAQPage schema for SEO discoverability. */
 function buildFaqSchema(items: FAQItem[]) {
@@ -72,38 +62,18 @@ const FAQ_SCHEMA_JSON = JSON.stringify(buildFaqSchema(FAQ_DATA))
  * ============================================================ */
 
 export function FAQ() {
-  const [openIds, setOpenIds] = useState<Set<string>>(new Set())
-
-  // Hash-based deep linking is still supported (e.g. ?tab=faq#alpha)
-  // but no share UI is exposed inside the FAQ.
   useEffect(() => {
-    const handleHash = () => {
-      const id = window.location.hash.replace(/^#/, '')
-      if (!id) return
-      const target = FAQ_DATA.find((f) => f.id === id)
-      if (!target) return
-      setOpenIds(new Set([id]))
-      window.setTimeout(() => {
-        const el = document.getElementById(`faq-row-${id}`)
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      }, 80)
-    }
-    handleHash()
-    window.addEventListener('hashchange', handleHash)
-    return () => window.removeEventListener('hashchange', handleHash)
-  }, [])
-
-  const toggleItem = useCallback((id: string) => {
-    setOpenIds((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) {
-        next.delete(id)
-      } else {
-        if (!ALLOW_MULTIPLE_OPEN) next.clear()
-        next.add(id)
+    function openLinkedAnswer() {
+      const id = window.location.hash.slice(1)
+      const row = document.getElementById(`faq-row-${id}`)
+      if (row instanceof HTMLDetailsElement) {
+        row.open = true
+        row.scrollIntoView({ block: 'center' })
       }
-      return next
-    })
+    }
+    openLinkedAnswer()
+    window.addEventListener('hashchange', openLinkedAnswer)
+    return () => window.removeEventListener('hashchange', openLinkedAnswer)
   }, [])
 
   return (
@@ -130,12 +100,19 @@ export function FAQ() {
       <div className="grid lg:grid-cols-[1fr_280px] gap-6 lg:gap-8">
         <div className="overflow-hidden border-y border-[var(--line)] divide-y divide-[var(--line)]">
           {FAQ_DATA.map((item) => (
-            <FAQAccordionItem
-              key={item.id}
-              item={item}
-              isOpen={openIds.has(item.id)}
-              onToggle={() => toggleItem(item.id)}
-            />
+            <details key={item.id} id={`faq-row-${item.id}`} name="faq" className="group">
+              <summary className="hover-bg-warm flex cursor-pointer list-none items-center gap-3 px-4 py-3.5 text-[14px] leading-snug text-[var(--platinum)] group-open:bg-[rgba(232,240,255,0.03)] group-open:font-medium group-open:text-[var(--white)] [&::-webkit-details-marker]:hidden">
+                <span aria-hidden="true" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[rgba(236,234,230,0.04)] group-open:bg-[rgba(232,240,255,0.1)]">
+                  <ChevronDown className="h-3.5 w-3.5 transition-transform duration-200 group-open:rotate-180" />
+                </span>
+                {item.question}
+              </summary>
+              <div className="space-y-2.5 pb-4 pl-[2.65rem] pr-4 pt-1">
+                {item.answer.split(/\n\n+/).map((paragraph) => (
+                  <p key={paragraph} className="text-[14px] leading-relaxed text-[var(--muted)]">{paragraph}</p>
+                ))}
+              </div>
+            </details>
           ))}
         </div>
 
@@ -148,95 +125,6 @@ export function FAQ() {
   )
 }
 
-/* ============================================================
- * FAQAccordionItem. Single question/answer row.
- *
- * Share-link UI removed by request. Hash deep linking still works
- * because the wrapping div keeps its `id={faq-row-${id}}` anchor.
- * ============================================================ */
-function FAQAccordionItem({
-  item,
-  isOpen,
-  onToggle,
-}: {
-  item: FAQItem
-  isOpen: boolean
-  onToggle: () => void
-}) {
-  const contentId = useId()
-  const buttonId = useId()
-  const paragraphs = item.answer.split(/\n\n+/)
-
-  return (
-    <div className="group relative" id={`faq-row-${item.id}`}>
-      <button
-        id={buttonId}
-        type="button"
-        aria-expanded={isOpen}
-        aria-controls={contentId}
-        onClick={onToggle}
-        className={cn(
-          'w-full flex items-center gap-3 px-4 py-3.5 text-left transition-colors duration-200',
-          'focus:outline-none focus-visible:bg-[rgba(236,234,230,0.04)]',
-          'motion-reduce:transition-none',
-          isOpen ? 'bg-[rgba(232,240,255,0.03)]' : 'hover-bg-warm'
-        )}
-      >
-        <span
-          className={cn(
-            'flex items-center justify-center w-6 h-6 rounded-md flex-shrink-0 transition-colors duration-200 motion-reduce:transition-none',
-            isOpen
-              ? 'bg-[rgba(232,240,255,0.1)] text-[var(--white)]'
-              : 'bg-[rgba(236,234,230,0.04)] text-[var(--muted-2)] group-hover:text-[var(--muted)]'
-          )}
-          aria-hidden
-        >
-          <ChevronDown
-            className={cn(
-              'h-3.5 w-3.5 transition-transform duration-200 motion-reduce:transition-none',
-              isOpen && 'rotate-180'
-            )}
-          />
-        </span>
-
-        <span
-          className={cn(
-            'flex-1 text-[14px] leading-snug transition-colors duration-200 min-w-0',
-            isOpen ? 'text-[var(--white)] font-medium' : 'text-[var(--platinum)] group-hover:text-[var(--white)]'
-          )}
-        >
-          {item.question}
-        </span>
-      </button>
-
-      {/* Answer: animated max-height collapse. The cap is generous because
-          the new copy includes multi-paragraph answers and we don't want to
-          truncate the most important content (e.g. "what's beyond sales"). */}
-      <div
-        id={contentId}
-        role="region"
-        aria-labelledby={buttonId}
-        aria-hidden={!isOpen}
-        className={cn(
-          'overflow-hidden transition-all duration-300 ease-out motion-reduce:transition-none',
-          isOpen ? 'max-h-[900px] opacity-100' : 'max-h-0 opacity-0'
-        )}
-      >
-        <div className="pl-[2.65rem] pr-4 pb-4 pt-1 space-y-2.5">
-          {paragraphs.map((p, i) => (
-            <p key={i} className="text-[14px] text-[var(--muted)] leading-relaxed">
-              {p}
-            </p>
-          ))}
-        </div>
-      </div>
-    </div>
-  )
-}
-
-/* ============================================================
- * Sidebar. About + Quick links.
- * ============================================================ */
 function Sidebar() {
   return (
     <nav aria-label="Subnet 71 links" className="border-t border-[var(--line)] pt-4 lg:border-t-0 lg:border-l lg:pl-6">

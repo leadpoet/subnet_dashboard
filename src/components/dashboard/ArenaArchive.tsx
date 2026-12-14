@@ -53,6 +53,19 @@ import {
 
 type ReleaseState = 'idle' | 'loading' | 'available' | 'gated' | 'error'
 const ValidatorNamesContext = createContext<Record<string, string>>({})
+const utcDateTimeFormatter = new Intl.DateTimeFormat('en-US', {
+  month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  hourCycle: 'h23', timeZone: 'UTC',
+})
+const utcTimeFormatter = new Intl.DateTimeFormat('en-US', {
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC',
+})
+const utcDateFormatter = new Intl.DateTimeFormat('en-US', {
+  month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+})
+const historyDateFormatter = new Intl.DateTimeFormat('en-US', {
+  month: 'short', day: 'numeric', timeZone: 'UTC',
+})
 
 export function ArenaArchive({
   onSync,
@@ -439,7 +452,7 @@ function historyTicks(points: CompetitionScoreHistoryPoint[]): number[] {
 }
 
 function formatHistoryDate(value: number): string {
-  return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(value))
+  return historyDateFormatter.format(new Date(value))
 }
 
 function CompetitionSchedule({ round }: { round: CompetitionRoundSummary }) {
@@ -494,22 +507,23 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
 
   const refreshRound = useCallback(async () => {
     const request = ++roundRequestRef.current
-    const [submissionRequest] = await Promise.allSettled([
-      fetchReleasedJson(`/api/research-lab/rounds/${encodeURIComponent(roundId)}/submissions`),
-    ])
-    if (request !== roundRequestRef.current) return
-    if (submissionRequest.status === 'fulfilled' && submissionRequest.value.state === 'available') {
-      const next = normalizeCompetitionSubmissions(submissionRequest.value.body)
-      setSubmissions(next)
-      const current = selectedSubmissionIdRef.current
-      selectSubmission(inspectionOnly ? initialSubmissionId : current && next.some((submission) => submission.submissionId === current)
-        ? current
-        : next.find((submission) => submission.isBaseline)?.submissionId ?? next.find((submission) => submission.isChampion)?.submissionId ?? next[0]?.submissionId ?? null)
-      setRoundError(null)
-    } else {
-      setRoundError(submissionRequest.status === 'rejected'
-        ? `Latest submission refresh failed: ${errorMessage(submissionRequest.reason, 'request failed')}`
-        : 'Latest submission refresh did not return public data.')
+    try {
+      const submissionResponse = await fetchReleasedJson(`/api/research-lab/rounds/${encodeURIComponent(roundId)}/submissions`)
+      if (request !== roundRequestRef.current) return
+      if (submissionResponse.state === 'available') {
+        const next = normalizeCompetitionSubmissions(submissionResponse.body)
+        setSubmissions(next)
+        const current = selectedSubmissionIdRef.current
+        selectSubmission(inspectionOnly ? initialSubmissionId : current && next.some((submission) => submission.submissionId === current)
+          ? current
+          : next.find((submission) => submission.isBaseline)?.submissionId ?? next.find((submission) => submission.isChampion)?.submissionId ?? next[0]?.submissionId ?? null)
+        setRoundError(null)
+      } else {
+        setRoundError('Latest submission refresh did not return public data.')
+      }
+    } catch (requestError) {
+      if (request !== roundRequestRef.current) return
+      setRoundError(`Latest submission refresh failed: ${errorMessage(requestError, 'request failed')}`)
     }
     setRoundLoading(false)
     setRoundRevision((current) => current + 1)
@@ -551,10 +565,11 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
   const selectedSubmission = submissions.find((submission) => submission.submissionId === selectedSubmissionId) ?? null
   const reviewExcluded = selectedSubmission ? isCompetitionReviewExcluded(selectedSubmission) : false
 
+  const resultId = selectedSubmission && !reviewExcluded ? selectedSubmission.submissionId : null
   useEffect(() => {
-    if (!inspectionOpen || !selectedSubmissionId || reviewExcluded) return
+    if (!inspectionOpen || !resultId) return
     const requestedRoundId = roundId
-    const requestedSubmissionId = selectedSubmissionId
+    const requestedSubmissionId = resultId
     let current = true
     setResultsState((current) => current === 'available' ? current : 'loading')
     fetchReleasedJson(`/api/research-lab/rounds/${encodeURIComponent(requestedRoundId)}/results/${encodeURIComponent(requestedSubmissionId)}`).then((response) => {
@@ -571,7 +586,7 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
       setResults(normalized); setResultsState('available')
     }).catch(() => { if (current) setResultsState('error') })
     return () => { current = false }
-  }, [inspectionOpen, reviewExcluded, roundId, benchmarkIcpCount, roundRevision, selectedSubmissionId])
+  }, [inspectionOpen, resultId, roundId, benchmarkIcpCount, roundRevision])
 
   const selectedCodeFile = code?.files.find((file) => file.path === selectedFile) ?? code?.files[0] ?? null
   const requestCode = async () => {
@@ -589,7 +604,7 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
   }
 
   const selectedMiner = selectedSubmission ? competitionSubmissionMiner(selectedSubmission, round) : null
-  const filtered = filterSubmissions(submissions, query, statusFilter, round)
+  const filtered = inspectionOnly ? [] : filterSubmissions(submissions, query, statusFilter, round)
   const pageCount = Math.max(1, Math.ceil(filtered.length / 15))
   const currentPage = Math.min(page, pageCount - 1)
   const inspection = selectedSubmission ? <div className="p-4 sm:p-6" aria-label="Submission evaluation">
@@ -706,7 +721,7 @@ function CompetitionHistory({ active }: { active: boolean }) {
       if (id !== request.current) return
       if (!data) throw new Error('History data is unavailable.')
       setHistory(data)
-    } catch (error) { if (id === request.current) { setHistory(null); setError(errorMessage(error, 'History is temporarily unavailable.')) } }
+    } catch (error) { if (id === request.current) setError(errorMessage(error, 'History is temporarily unavailable.')) }
     finally { if (id === request.current) setLoading(false) }
   }, [cursor, filters])
   useEffect(() => { setHistory(null); setSelected(null); return () => { request.current += 1 } }, [page, filters])
@@ -718,11 +733,14 @@ function CompetitionHistory({ active }: { active: boolean }) {
       <button type="submit" className="h-11 rounded-md bg-[var(--white)] px-5 text-[12px] font-medium text-black">Search history</button>
       {(day || hotkey || filters.day || filters.hotkey) ? <button type="button" onClick={() => { setDay(''); setHotkey(''); setPage(0); setCursors([null]); setFilters({ day: '', hotkey: '' }); hotkeyInputRef.current?.focus() }} className="h-11 rounded-md px-3 text-[12px] text-[var(--muted)]">Clear</button> : null}
     </form>
-    {loading && !history ? <SubmissionRowsLoading /> : error ? <InlineNotice>{error} <button type="button" className="underline" onClick={() => void refresh()}>Retry</button></InlineNotice> : history?.entries.length ? <div className="overflow-x-auto rounded-lg border border-[var(--line)]"><table className="w-full table-fixed text-left"><thead className="bg-[var(--surface)] text-[12px] text-[var(--muted)]"><tr><th className="w-[45%] px-4 py-3 font-normal sm:w-1/2" scope="col">Miner</th><th className="px-3 py-3 font-normal" scope="col">Evaluation day</th><th className="w-[20%] px-4 py-3 text-right font-normal" scope="col">Score</th></tr></thead><tbody>{history.entries.map(({ round, submission }) => {
+    {error && <div className="mb-3"><InlineNotice>{error} {history && 'Showing the last available history.'} <button type="button" className="underline" onClick={() => void refresh()}>Retry</button></InlineNotice></div>}
+    {!history ? (loading ? <SubmissionRowsLoading /> : null) : history.entries.length ? (
+      <div className="overflow-x-auto rounded-lg border border-[var(--line)]"><table className="w-full table-fixed text-left"><thead className="bg-[var(--surface)] text-[12px] text-[var(--muted)]"><tr><th className="w-[45%] px-4 py-3 font-normal sm:w-1/2" scope="col">Miner</th><th className="px-3 py-3 font-normal" scope="col">Evaluation day</th><th className="w-[20%] px-4 py-3 text-right font-normal" scope="col">Score</th></tr></thead><tbody>{history.entries.map(({ round, submission }) => {
       const key = `${round.roundId}:${submission.submissionId}`
       const miner = competitionSubmissionMiner(submission, round)
       return <Fragment key={key}><tr className={`relative cursor-pointer border-t border-[var(--line)] transition-colors ${selected === key ? 'bg-white/[0.045]' : 'hover:bg-white/[0.025]'}`}><td className="px-4 py-3"><button type="button" aria-expanded={selected === key} aria-controls={`evaluation-${key}`} onClick={() => setSelected(selected === key ? null : key)} className={evaluationRowButtonClass} title={miner ?? undefined}><span className="block break-words font-mono text-[12px] text-[var(--platinum)]">{miner ? shortHotkey(miner) : 'Defending champion'}</span><span className="mt-1 block text-[12px] text-[var(--muted)]">{submission.isBaseline ? miner ? 'Defending champion · ' : 'Run by organizer · ' : submission.isChampion ? 'Champion · ' : ''}{selected === key ? 'Close evaluation' : 'View evaluation'}</span></button></td><td className="px-3 py-3 text-[12px] text-[var(--muted)]">{formatUtcDate(round.evaluationDate)}</td><td className="px-4 py-3 text-right font-mono text-[12px] text-[var(--platinum)]">{formatCompetitionScore(submission.finalScore)}</td></tr>{selected === key ? <tr id={`evaluation-${key}`}><td colSpan={3} className="border-t border-[var(--line)] bg-[var(--surface)]"><RoundWorkspace key={key} round={round} active={active} initialSubmissionId={submission.submissionId} inspectionOnly /></td></tr> : null}</Fragment>
-    })}</tbody></table></div> : <InlineNotice>{history?.nextCursor ? 'No matches on this page. Continue to earlier rounds or filter by day.' : 'No published submissions match these filters.'}</InlineNotice>}
+    })}</tbody></table></div>
+    ) : <InlineNotice>{history.nextCursor ? 'No matches on this page. Continue to earlier rounds or filter by day.' : 'No published submissions match these filters.'}</InlineNotice>}
     <Pagination page={page} hasNext={Boolean(history?.nextCursor)} loading={loading} onPrevious={() => setPage((page) => Math.max(0, page - 1))} onNext={() => { if (history?.nextCursor) { setCursors((items) => [...items.slice(0, page + 1), history.nextCursor]); setPage(page + 1) } }} />
   </section>
 }
@@ -926,8 +944,8 @@ function CopyableHotkey({ hotkey }: { hotkey: string }) {
 }
 
 function shortHotkey(value: string): string { return value.length > 18 ? `${value.slice(0, 9)}…${value.slice(-6)}` : value }
-function formatUtc(value: string): string { const date = new Date(value); return Number.isFinite(date.getTime()) ? `${new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' }).format(date)} UTC` : value }
-function formatUtcTime(value: number): string { return Number.isFinite(value) ? `${new Intl.DateTimeFormat('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' }).format(new Date(value))} UTC` : '' }
-function formatUtcDate(value: string | null): string { if (!value) return 'Date unavailable'; const date = new Date(`${value}T00:00:00Z`); return Number.isFinite(date.getTime()) ? `${new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(date)}` : value }
+function formatUtc(value: string): string { const date = new Date(value); return Number.isFinite(date.getTime()) ? `${utcDateTimeFormatter.format(date)} UTC` : value }
+function formatUtcTime(value: number): string { return Number.isFinite(value) ? `${utcTimeFormatter.format(new Date(value))} UTC` : '' }
+function formatUtcDate(value: string | null): string { if (!value) return 'Date unavailable'; const date = new Date(`${value}T00:00:00Z`); return Number.isFinite(date.getTime()) ? `${utcDateFormatter.format(date)}` : value }
 function utcCalendarDate(value: string | null): string | null { if (!value) return null; const date = new Date(value); return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : null }
 function errorMessage(value: unknown, fallback: string): string { return value instanceof Error ? value.message : fallback }

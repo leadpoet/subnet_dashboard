@@ -1365,7 +1365,9 @@ try {
   const credentialFixture = JSON.parse(await readFile(resolve('scripts/fixtures/competition-credential-error-20260912.json'), 'utf8'))
   const submissionsRouteSource = await readFile(resolve('src/app/api/research-lab/rounds/[roundId]/submissions/route.ts'), 'utf8')
   const proxySource = await readFile(resolve('src/lib/arena-public-proxy.ts'), 'utf8')
-  async function projectSubmissions(detail = credentialFixture.failed_result, detailStatus = 200, input = credentialFixture.submissions, expectedCalls = 2) {
+  assert.match(submissionsRouteSource, /fetchPublicArenaJson/)
+  assert.doesNotMatch(submissionsRouteSource, /response\.clone\(\)\.json\(\)/)
+  async function projectSubmissions(detail = credentialFixture.failed_result, detailStatus = 200, input = credentialFixture.submissions, expectedCalls = 2, expectedStatus = 200) {
     const calls = []
     const proxyModule = { exports: {} }
     vm.runInNewContext(ts.transpileModule(proxySource, {
@@ -1390,7 +1392,7 @@ try {
         : name === '@/lib/research-lab-competition' ? { normalizeCompetitionSubmissions } : require(name),
     })
     const response = await routeModule.exports.GET(null, { params: Promise.resolve({ roundId: credentialFixture.submissions.round_id }) })
-    assert.equal(response.status, 200)
+    assert.equal(response.status, expectedStatus)
     assert.equal(response.headers.get('cache-control'), 'no-store, max-age=0, must-revalidate')
     assert.deepEqual(calls, [
       `${credentialFixture.source}/submissions`,
@@ -1437,6 +1439,12 @@ try {
       'unknown and unsupported reasons retain the verified legacy fallback')
   }
   const projected = await projectSubmissions()
+  const mismatchedRound = { ...credentialFixture.submissions, round_id: 'arena-other-round' }
+  assert.deepEqual(await projectSubmissions(undefined, 200, mismatchedRound, 1, 502), { error: 'Arena returned invalid public data.' }, 'a mismatched submissions payload is rejected for client-side last-good preservation')
+  const malformedSubmissions = { ...credentialFixture.submissions, submissions: null }
+  assert.deepEqual(await projectSubmissions(undefined, 200, malformedSubmissions, 1, 502), { error: 'Arena returned invalid public data.' }, 'a malformed submissions payload is rejected for client-side last-good preservation')
+  const malformedRow = { ...credentialFixture.submissions, submissions: [null] }
+  assert.deepEqual(await projectSubmissions(undefined, 200, malformedRow, 1, 502), { error: 'Arena returned invalid public data.' }, 'a malformed submission row is rejected for client-side last-good preservation')
   const liveSubmissions = normalizeCompetitionSubmissions(projected)
   const failedSubmission = liveSubmissions.find((row) => row.submissionId === credentialFixture.failed_result.submission_id)
   assert.equal(failedSubmission.status, 'scoring_failed', 'the competition status must stay unchanged')
@@ -1495,9 +1503,13 @@ try {
   assert.match(component, /icp\.position/)
   assert.match(component, /publicIcpStatus !== 'ready'/)
   assert.match(component, /useVisiblePolling\(refreshRound, 60_000, \{ enabled: active \}\)/)
+  assert.match(component, /normalizeCompetitionSubmissions\(submissionResponse\.body\)/)
+  assert.match(component, /inspectionOnly \? \[\] : filterSubmissions/)
+  assert.doesNotMatch(component, /Promise\.allSettled\(\[/)
   assert.match(component, /selectedSubmissionIdRef\.current !== requestedSubmissionId/)
-  assert.match(component, /if \(!inspectionOpen \|\| !selectedSubmissionId \|\| reviewExcluded\) return/, 'terminal review failures must not request a result')
-  assert.ok(component.indexOf('if (!inspectionOpen || !selectedSubmissionId || reviewExcluded) return') < component.indexOf('fetchReleasedJson(`/api/research-lab/rounds/${encodeURIComponent(requestedRoundId)}/results/'), 'the review exclusion gate must run before the result request')
+  assert.match(component, /const resultId = selectedSubmission && !reviewExcluded \? selectedSubmission\.submissionId : null/, 'missing and terminal review failures must not request a result')
+  assert.match(component, /if \(!inspectionOpen \|\| !resultId\) return/)
+  assert.ok(component.indexOf('if (!inspectionOpen || !resultId) return') < component.indexOf('fetchReleasedJson(`/api/research-lab/rounds/${encodeURIComponent(requestedRoundId)}/results/'), 'the review exclusion gate must run before the result request')
   assert.match(component, /Last known submissions are shown below/)
   assert.match(component, /normalized\?\.roundId !== requestedRoundId/)
   assert.match(component, /This round was cancelled\. Aggregate and per-ICP scores were not published\./)

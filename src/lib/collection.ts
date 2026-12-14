@@ -1,12 +1,15 @@
 export const ENROLLMENT_GUIDE = 'https://github.com/leadpoet/leadpoet/blob/main/docs/locked-collection.md#enrollment'
 export const SALES_AGENT = 'https://github.com/leadpoet/leadpoet-sales-agent'
 
+export const KEY_PRIVACY_NOTICE = 'Before funding, disable input and output logging, data sharing and external trace destinations in OpenRouter. Storing private inputs or outputs can cost you unsigned rewards.'
+
 export interface CollectionStatus {
   paid_enrollment_open: boolean
   champion_rewards_off: boolean
   running_runs: number
   verified_runs: number
   as_of: string
+  run_counts_stale?: boolean
 }
 
 export function isCollectionStatus(value: unknown): value is CollectionStatus {
@@ -15,6 +18,7 @@ export function isCollectionStatus(value: unknown): value is CollectionStatus {
   const count = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
   return typeof data.paid_enrollment_open === 'boolean'
     && typeof data.champion_rewards_off === 'boolean'
+    && (data.run_counts_stale === undefined || typeof data.run_counts_stale === 'boolean')
     && count(data.running_runs) && count(data.verified_runs)
     && typeof data.as_of === 'string' && Number.isFinite(Date.parse(data.as_of))
 }

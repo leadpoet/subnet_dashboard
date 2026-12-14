@@ -1,11 +1,9 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
-import type { MetagraphData } from '@/lib/types'
 import registry from '../../../../validator_registry.json'
+import type { MetagraphData } from '@/lib/types'
 
-const REFRESH_INTERVAL_MS = 30_000
 // A single best-head RPC miss is common enough that it should not page an
 // operator. Two consecutive misses still surface a real outage within ~30s.
 const CONSECUTIVE_FAILURES_BEFORE_ALERT = 2
@@ -26,8 +24,6 @@ interface WatchedValidator {
 
 const WATCHED_VALIDATORS: WatchedValidator[] = registry.validators
 
-type MetagraphPayload = MetagraphData & { cachedAt?: number }
-
 interface WatchRow {
   id: string
   label: string
@@ -42,7 +38,7 @@ interface WatchRow {
   unavailable: boolean
 }
 
-function buildRows(data: MetagraphPayload | null): WatchRow[] {
+function buildRows(data: MetagraphData | null): WatchRow[] {
   if (!data || data.currentBlock === null) return []
   const block = data.currentBlock
   const staleBlocks = data.tempo !== null && Number.isSafeInteger(data.tempo) && data.tempo > 0
@@ -97,36 +93,11 @@ function rowProblems(row: WatchRow): string[] {
   return problems
 }
 
-export function AdminWeightsAlerts() {
-  const [data, setData] = useState<MetagraphPayload | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [consecutiveFailures, setConsecutiveFailures] = useState(0)
-
-  const refresh = useCallback(async () => {
-    try {
-      const response = await fetch(`/api/metagraph?t=${Date.now()}`, { cache: 'no-store' })
-      if (!response.ok) throw new Error(`Metagraph API returned ${response.status}`)
-      const payload = (await response.json()) as MetagraphPayload
-      if (payload.error) throw new Error(payload.error)
-      setData(payload)
-      setError(null)
-      const authorityUnavailable = (
-        payload.currentBlock === null ||
-        payload.tempo === null ||
-        payload.subnetEpochIndex === null
-      )
-      setConsecutiveFailures((count) => authorityUnavailable ? count + 1 : 0)
-    } catch (fetchError) {
-      setError(fetchError instanceof Error ? fetchError.message : 'Failed to load weights watch')
-      setConsecutiveFailures((count) => count + 1)
-    }
-  }, [])
-
-  useEffect(() => {
-    void refresh()
-    const timer = setInterval(() => void refresh(), REFRESH_INTERVAL_MS)
-    return () => clearInterval(timer)
-  }, [refresh])
+export function AdminWeightsAlerts({ data, error, consecutiveFailures }: {
+  data: MetagraphData | null
+  error: string | null
+  consecutiveFailures: number
+}) {
 
   const rows = buildRows(data)
   const issues = rows.filter((row) => rowProblems(row).length > 0)

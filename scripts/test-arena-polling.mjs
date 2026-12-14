@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import vm from 'node:vm'
+import { dirname, join } from 'node:path'
 import React from 'react'
 import TestRenderer, { act } from 'react-test-renderer'
 import ts from 'typescript'
@@ -19,7 +20,7 @@ let respond
 const calls = []
 const timers = new Map()
 const listeners = new Set()
-const window = {
+const window = Object.assign(new EventTarget(), {
   matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
   setTimeout(callback, delay) {
     const id = ++nextTimer
@@ -33,7 +34,7 @@ const window = {
     return id
   },
   clearInterval(id) { timers.delete(id) },
-}
+})
 const document = {
   get visibilityState() { return visibility },
   addEventListener(type, listener) { assert.equal(type, 'visibilitychange'); listeners.add(listener) },
@@ -46,8 +47,13 @@ function load(path, extra = '') {
   vm.runInNewContext(ts.transpileModule(readFileSync(path, 'utf8') + extra, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText, {
-    module, exports: module.exports, window, document, Error, URLSearchParams,
-    require: (name) => name.startsWith('@/') ? load(`src/${name.slice(2)}.${existsSync(`src/${name.slice(2)}.ts`) ? 'ts' : 'tsx'}`) : require(name),
+    module, exports: module.exports, window, document, Error, URLSearchParams, CustomEvent,
+    require: (name) => {
+      if (!name.startsWith('@/') && !name.startsWith('.')) return require(name)
+      const file = name.startsWith('@/') ? 'src/' + name.slice(2) : join(dirname(path), name)
+      if (file.endsWith('.json')) return { default: JSON.parse(readFileSync(file, 'utf8')) }
+      return load(file + (existsSync(file + '.ts') ? '.ts' : '.tsx'))
+    },
     fetch: async (url) => { calls.push(url); return respond(url) },
   })
   modules.set(path, module.exports)
@@ -137,6 +143,17 @@ try {
   assert.match(markup(), /"Open"/)
   assert.match(markup(), /"Off"/)
   assert.match(markup(), /"14"/)
+  respond = () => Response.json({ ...collection, run_counts_stale: true })
+  await advance(60_000)
+  assert.match(markup(), /Run counts delayed/)
+  assert.doesNotMatch(markup(), /Updated /)
+  respond = () => Response.json({ ...collection, run_counts_stale: 'false' })
+  await advance(60_000)
+  assert.match(markup(), /Refresh unavailable/)
+  assert.match(markup(), /Run counts delayed/)
+  respond = () => Response.json(collection)
+  await advance(60_000)
+  assert.doesNotMatch(markup(), /Run counts delayed/)
   respond = () => Response.json({ ...collection, running_runs: -1 })
   await advance(60_000)
   assert.match(markup(), /Last confirmed/)
@@ -180,8 +197,18 @@ try {
   await act(async () => { pageButton('Next').props.onClick() })
   assert.ok(table().includes(keyB) && !table().includes(keyA) && table().includes('No funded runs yet'))
   assert.ok(chart().includes('0.03419%'), 'all payout recipients share one graph across roster pages')
+  const originalRespond = respond
+  const slowPage = deferred()
+  respond = url => url.endsWith('/miners') ? slowPage.promise : originalRespond(url)
   await act(async () => { pageButton('Previous').props.onClick() })
+  assert.ok(table().includes(keyB) && pageButton('Previous').props.disabled)
+  assert.match(cellText(renderer.root.findByType('nav')), /Page 2/)
+  await act(async () => { slowPage.resolve(new Response(null, { status: 502 })) })
+  assert.ok(table().includes(keyB) && pageButton('Retry'))
+  respond = originalRespond
+  await act(async () => { pageButton('Retry').props.onClick() })
   assert.ok(table().includes(keyA))
+  assert.equal(pageButton('Retry'), undefined)
   feed = { miners: [{ ...record, payout_status: 'pending', paid_alpha_rao: '9007199254740993' }], next: null, latest_payout: payout }
   await advance(60_000)
   assert.ok(table().includes('0.03419%') && table().includes('Awaiting settlement'))
@@ -239,6 +266,24 @@ try {
   await advance(60_000)
   assert.equal(calls.length, 2, 'one interval refreshes only visible submissions')
   await unmount()
+
+  // A wrong-round or malformed public response must not replace a last-good table.
+  respond = publicResponse
+  await act(async () => { renderer = TestRenderer.create(React.createElement(RoundWorkspace, { round: normalizedRound, active: true }), rendererOptions) })
+  assert.match(markup(), /5Competitor/)
+  respond = (url) => url.endsWith('/submissions')
+    ? Response.json({ error: 'Arena returned invalid public data.' }, { status: 502 })
+    : publicResponse(url)
+  await advance(60_000)
+  assert.match(markup(), /5Competitor/)
+  assert.match(markup(), /Last known submissions are shown below/)
+  respond = (url) => url.endsWith('/submissions')
+    ? Response.json({ error: 'Arena returned invalid public data.' }, { status: 502 })
+    : publicResponse(url)
+  await advance(60_000)
+  assert.match(markup(), /5Competitor/)
+  await unmount()
+  respond = publicResponse
 
   // The organizer owns the baseline submission but is not the defending miner.
   for (const defender of [null, { submissionId: 'winner', minerHotkey: '5Defender' }]) {
@@ -559,6 +604,7 @@ try {
   await act(async () => { renderer = TestRenderer.create(React.createElement(RoundWorkspace, { round: normalizedRound, active: true, inspectionOnly: true, initialSubmissionId: 'missing-miner' }), rendererOptions) })
   assert.match(markup(), /Submission details are unavailable/)
   assert.equal(count('/results/baseline'), 0)
+  assert.equal(count('/results/missing-miner'), 0)
   await unmount()
 
   // The opened historical evaluation refreshes its own model's run metadata.
@@ -570,6 +616,7 @@ try {
   assert.match(markup(), /File state not recorded/)
   assert.match(markup(), /linked commit is the checkout’s base version/)
   const historicalResultReads = count('/results/competitor')
+  assert.equal(historicalResultReads, 1, 'only a matched history entry requests results')
   competitor.evaluation.code_versions[0].commit = 'e'.repeat(40)
   await advance(60_000)
   assert.match(markup(), new RegExp('e'.repeat(40)))
@@ -634,6 +681,42 @@ try {
   adminFail = false
   await advance(30_000)
   assert.doesNotMatch(markup(), /temporary failure/, 'the next poll recovers without a reload')
+  await unmount()
+  // Exercise the actual event and all three reads, including a manual refresh during a poll.
+  const { AdminMetagraph } = load('src/app/admin/_components/AdminMetagraph.tsx')
+  const { AdminRefreshButton } = load('src/app/admin/_components/AdminRefreshButton.tsx')
+  const paths = () => calls.map(url => url.split('?')[0]).sort()
+  const reads = ['/api/admin/research-lab', '/api/admin/subnet-epoch', '/api/metagraph']
+  const researchResponse = respond
+  const pendingGraph = deferred()
+  let holdGraph = false
+  respond = async url => {
+    if (url.startsWith('/api/admin/research-lab')) return researchResponse(url)
+    if (url.startsWith('/api/admin/subnet-epoch')) return Response.json({ error: 'No live epoch' }, { status: 503 })
+    if (holdGraph) await pendingGraph.promise
+    return Response.json({ hotkeyToUid: {}, currentBlock: 50, tempo: 360, subnetEpochIndex: 2 })
+  }
+  calls.length = 0
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(React.Fragment, null,
+      React.createElement(AdminRefreshButton),
+      React.createElement(AdminMetagraph), React.createElement(AdminResearchLab)), rendererOptions)
+  })
+  assert.deepEqual(paths(), reads)
+  calls.length = 0
+  await setVisibility('hidden')
+  await advance(60_000)
+  assert.deepEqual(paths(), [])
+  holdGraph = true
+  await setVisibility('visible')
+  assert.deepEqual(paths(), reads)
+  const refreshButton = () => renderer.root.findByProps({ title: 'Refresh admin data' })
+  calls.length = 0
+  await act(async () => { refreshButton().props.onClick() })
+  assert.deepEqual(paths(), reads.slice(0, 1), 'the pending metagraph and epoch cycle is reused')
+  assert.equal(refreshButton().props.disabled, true)
+  await act(async () => { pendingGraph.resolve() })
+  assert.equal(refreshButton().props.disabled, false)
   await unmount()
   console.log('arena-polling: stable refresh counts, honest submissions failures/empty results, selection, release gates, visibility, slow requests, round changes, and admin recovery passed')
 } finally {
