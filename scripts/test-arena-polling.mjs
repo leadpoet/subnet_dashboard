@@ -893,7 +893,8 @@ try {
   assert.match(markup(), /Showing the last available history/)
   pageFailure = false
   await act(async () => { buttonWith('Retry').props.onClick() })
-  assert.match(cellText(renderer.root.findByType('nav')), /Loading page 2…/)
+  assert.equal(cellText(renderer.root.findByProps({ 'aria-live': 'polite' })), 'Loading page 2…')
+  assert.match(markup(), /NewMiner/, 'keep the last confirmed rows until the page arrives')
   assert.ok(pageButton('Next').props.disabled)
   await act(async () => { nextHistory.resolve() })
   assert.equal(renderer.root.findByProps({ 'aria-live': 'polite' }).children.at(-1), '2')

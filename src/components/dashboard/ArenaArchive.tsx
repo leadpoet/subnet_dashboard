@@ -736,8 +736,25 @@ function EvaluationRunSummary({ submission }: { submission: CompetitionSubmissio
   </details>
 }
 
-function Pagination({ page, hasNext, onPrevious, onNext, label, loading = false }: { page: number; hasNext: boolean; onPrevious: () => void; onNext: () => void; label?: string; loading?: boolean }) {
-  return <nav aria-label="Submission pages" className="mt-4 flex items-center justify-between gap-3 text-[12px] leading-4 text-[var(--muted)]"><span aria-live="polite">{label ? `${label} · ` : ''}Page {page + 1}</span><div className="flex gap-2"><button type="button" disabled={loading || page === 0} onClick={onPrevious} className={secondaryButtonClass}>Previous</button><button type="button" disabled={loading || !hasNext} onClick={onNext} className={secondaryButtonClass}>Next</button></div></nav>
+function Pagination({ page, hasNext, onPrevious, onNext, label, loadingPage }: {
+  page: number
+  hasNext: boolean
+  onPrevious: () => void
+  onNext: () => void
+  label?: string
+  loadingPage?: number
+}) {
+  const loading = loadingPage !== undefined
+  return <nav aria-label="Submission pages" className="mt-4 flex items-center justify-between gap-3 text-[12px] leading-4 text-[var(--muted)]">
+    <span aria-live="polite">
+      {label && `${label} · `}
+      {loading ? `Loading page ${loadingPage}…` : <>Page {page + 1}</>}
+    </span>
+    <div className="flex gap-2">
+      <button type="button" disabled={loading || page === 0} onClick={onPrevious} className={secondaryButtonClass}>Previous</button>
+      <button type="button" disabled={loading || !hasNext} onClick={onNext} className={secondaryButtonClass}>Next</button>
+    </div>
+  </nav>
 }
 
 type HistoryTarget = { day: string; hotkey: string; cursors: string[] }
@@ -859,9 +876,8 @@ function HistoryResults({ active, target, onNavigate }: {
     ) : <InlineNotice>{history.nextCursor ? 'No matches on this page. Continue to earlier rounds or filter by day.' : 'No published submissions match these filters.'}</InlineNotice>}
     <Pagination
       page={cursors.length}
-      label={loading && history ? `Loading page ${target.cursors.length + 1}…` : undefined}
       hasNext={Boolean(history?.nextCursor)}
-      loading={loading}
+      loadingPage={loading ? target.cursors.length + 1 : undefined}
       onPrevious={() => { setSelected(null); onNavigate(cursors.slice(0, -1)) }}
       onNext={() => {
         if (!history?.nextCursor) return
