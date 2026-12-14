@@ -716,17 +716,33 @@ function Pagination({ page, hasNext, onPrevious, onNext, label, loading = false 
 type HistoryTarget = { day: string; hotkey: string; cursors: string[] }
 
 function CompetitionHistory({ active }: { active: boolean }) {
-  const [day, setDay] = useState('')
-  const [hotkey, setHotkey] = useState('')
-  const hotkeyInputRef = useRef<HTMLInputElement>(null)
   const [target, setTarget] = useState<HistoryTarget>({ day: '', hotkey: '', cursors: [] })
 
   return <section aria-label="Competition history" className="pb-8">
-    <form className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={(event) => { event.preventDefault(); setTarget({ day, hotkey: hotkey.trim(), cursors: [] }) }}>
-      <label className="flex-1"><span className={filterLabelClass}>Miner hotkey</span><input ref={hotkeyInputRef} type="search" value={hotkey} maxLength={128} pattern="[A-Za-z0-9]*" onChange={(event) => setHotkey(event.target.value.trim())} placeholder="All miners" className={filterClass} /></label>
-      <label><span className={filterLabelClass}>Evaluation day</span><input type="date" value={day} onChange={(event) => setDay(event.target.value)} className={filterClass} /></label>
-      <button type="submit" className="h-11 rounded-md bg-[var(--white)] px-5 text-[12px] font-medium text-black">Search history</button>
-      {(day || hotkey || target.day || target.hotkey) ? <button type="button" onClick={() => { setDay(''); setHotkey(''); setTarget({ day: '', hotkey: '', cursors: [] }); hotkeyInputRef.current?.focus() }} className="h-11 rounded-md px-3 text-[12px] text-[var(--muted)]">Clear</button> : null}
+    <form
+      className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end"
+      onSubmit={(event) => {
+        event.preventDefault()
+        const fields = new FormData(event.currentTarget)
+        setTarget({ day: String(fields.get('day') ?? ''), hotkey: String(fields.get('hotkey') ?? '').trim(), cursors: [] })
+      }}
+      onReset={(event) => {
+        if (target.day || target.hotkey || target.cursors.length) setTarget({ day: '', hotkey: '', cursors: [] })
+        event.currentTarget.querySelector('input')?.focus()
+      }}
+    >
+      <label className="min-w-0 flex-1">
+        <span className={filterLabelClass}>Miner hotkey</span>
+        <input name="hotkey" type="search" maxLength={128} pattern="\s*[A-Za-z0-9]*\s*" placeholder="All miners" className={filterClass} />
+      </label>
+      <label>
+        <span className={filterLabelClass}>Evaluation day</span>
+        <input name="day" type="date" className={filterClass} />
+      </label>
+      <div className="flex gap-3">
+        <button type="submit" className="h-11 flex-1 rounded-md bg-[var(--white)] px-5 text-[12px] font-medium text-black sm:flex-none">Search history</button>
+        <button type="reset" className="h-11 rounded-md px-3 text-[12px] text-[var(--muted)]">Clear</button>
+      </div>
     </form>
     <HistoryResults
       key={`${target.day}:${target.hotkey}`}
