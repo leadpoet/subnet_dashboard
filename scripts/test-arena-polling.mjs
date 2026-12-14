@@ -100,7 +100,7 @@ const baseline = { submission_id: 'baseline', miner_hotkey: '5Baseline', status:
 const competitor = { submission_id: 'competitor', miner_hotkey: '5Competitor', status: 'scoring', evaluation: { state: 'queued', validators: [] }, code: { available: false } }
 let benchmarkGated = true
 const publicResponse = (url) => {
-  if (url.endsWith('/metagraph')) return Response.json({ hotkeyToUid: { '5Validator': 0 }, names: { '5Validator': 'Subnet 71' } })
+  if (url.endsWith('/metagraph/names')) return Response.json({ hotkeyToUid: { '5Validator': 0 }, names: { '5Validator': 'Subnet 71' } })
   if (url.endsWith('/competition')) return Response.json(snapshot)
   if (url.endsWith('/current')) return Response.json({ open_round: { round_id: round.round_id } })
   const roundId = url.match(/\/rounds\/([^/]+)/)?.[1]
@@ -365,7 +365,8 @@ try {
   // Exercise the actual parent/child refresh cascade and saved visible output.
   await act(async () => { renderer = TestRenderer.create(React.createElement(ArenaArchive), rendererOptions) })
   assert.equal(calls.length, 4)
-  assert.equal(count('/metagraph'), 1)
+  assert.equal(count('/metagraph'), 0, 'the archive never downloads the full metagraph')
+  assert.equal(count('/metagraph/names'), 1)
   assert.equal(count('/current'), 1)
   assert.match(markup(), /Queued for validation/)
   const historyToggle = () => renderer.root.findAllByType('button').find((button) => button.children.some((child) => typeof child !== 'string' && child.children.some((text) => text === 'Show score history' || text === 'Hide score history')))
@@ -384,7 +385,7 @@ try {
   assert.match(markup(), /Subnet 71/)
   assert.equal(calls.length, 6, 'one public polling cycle makes only summary and submissions requests')
   assert.equal(count('/current'), 1, 'reward seats poll on the slower identity cadence')
-  assert.equal(count('/metagraph'), 1, 'validator identity polling is shared and less frequent than progress polling')
+  assert.equal(count('/metagraph/names'), 1, 'validator identity polling is shared and less frequent than progress polling')
   assert.equal(count('/results/baseline'), 0)
   assert.equal(calls.some((url) => url.endsWith('/code')), false, 'source remains on demand')
   await act(async () => { inspectionToggle().props.onClick() })

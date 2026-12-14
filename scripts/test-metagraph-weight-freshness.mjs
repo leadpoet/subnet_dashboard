@@ -172,6 +172,7 @@ try {
 
   let blockMode = 'finalized'
   let liveBestHeadCalls = 0
+  let neuronReads = 0
   const payload = neuronLitePayload()
   const effectiveStakeRao = 9_876_543_210_000n
   const subnetPayload = subnetStatePayload([effectiveStakeRao])
@@ -209,6 +210,7 @@ try {
     }
 
     if (request.method === 'neuronInfo_getNeuronsLite') {
+      neuronReads += 1
       return {
         ok: true,
         status: 200,
@@ -257,6 +259,7 @@ try {
   const {
     clearMetagraphCache,
     fetchMetagraph,
+    fetchValidatorIdentities,
     fetchMetagraphFresh,
     setMetagraphCache,
     decodeSubnetStateTotalStakeRao,
@@ -347,7 +350,12 @@ try {
 
   clearMetagraphCache()
   blockMode = 'finalized'
-  const liveCachedRead = await fetchMetagraph()
+  const beforeColdRead = neuronReads
+  liveBestHeadCalls = 0
+  const [archiveIdentities, liveCachedRead] = await Promise.all([fetchValidatorIdentities(), fetchMetagraph()])
+  assert.deepEqual(archiveIdentities, { names: { [hotkey]: 'Test Validator' }, hotkeyToUid: { [hotkey]: 0 } })
+  assert.equal(neuronReads - beforeColdRead, 1, 'full and names-only reads share a cold snapshot')
+  assert.equal(liveBestHeadCalls, 1, 'only the full read needs a live clock')
   assert.equal(liveCachedRead.currentBlock, 1_111_114, 'cached metagraph reads should overlay the live best head')
   const missingIdentityRefresh = setMetagraphCache({ ...liveCachedRead, names: {} })
   assert.equal(
@@ -365,6 +373,15 @@ try {
     'a new on-chain validator name should replace the retained value',
   )
 
+  // The public archive only needs registered names. Even a warm full read
+  // would add an unnecessary RPC for a block number the archive never uses.
+  liveBestHeadCalls = 0
+  assert.deepEqual(await fetchValidatorIdentities(), {
+    names: { [hotkey]: 'Renamed Validator' },
+    hotkeyToUid: { [hotkey]: 0 },
+  })
+  assert.equal(liveBestHeadCalls, 0, 'identity reads must skip live block lookups')
+
   blockMode = 'flaky-live'
   liveBestHeadCalls = 0
   const recoveredLiveCachedRead = await fetchMetagraph()
@@ -380,6 +397,16 @@ try {
     'a failed live best-head read must not fall back to the cached snapshot block',
   )
   assert.equal(liveBestHeadCalls, 2, 'live best-head unavailability should stop after two attempts')
+
+  // Serve a usable stale snapshot immediately, then pick up the refresh.
+  blockMode = 'finalized'
+  globalThis.metagraphCache.timestamp -= 31_000
+  const old = await fetchValidatorIdentities()
+  assert.equal(old.names[hotkey], 'Renamed Validator')
+  const background = globalThis.inFlightRequest
+  assert.ok(background)
+  await background
+  assert.equal((await fetchValidatorIdentities()).names[hotkey], 'Test Validator')
 
   const { blocksUntilNextSubnetEpoch } = require(join(outDir, 'subnet-epoch.js'))
   assert.equal(blocksUntilNextSubnetEpoch({
