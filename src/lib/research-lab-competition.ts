@@ -511,12 +511,13 @@ export function normalizeCompetitionCode(value: unknown): CompetitionCode | null
   const source = record(value)
   const submissionId = text(source?.submission_id)
   if (!source || !submissionId || !Array.isArray(source.files)) return null
-  const files = source.files.map((item) => {
+  const files: CompetitionCode['files'] = []
+  for (const item of source.files) {
     const file = record(item)
     const path = text(file?.path)
     if (!file || !path || typeof file.content !== 'string') return null
-    return { path, content: file.content, language: nullableText(file.language) }
-  }).filter(isPresent)
+    files.push({ path, content: file.content, language: nullableText(file.language) })
+  }
   return { submissionId, files, truncated: source.truncated === true }
 }
 
