@@ -159,44 +159,6 @@
   }
 }
 
-/* =================================================================
- * Premium dashboard design tokens. Editorial palette.
- *
- * Direction: warm off-black canvas, monochrome neutrals with a
- * single warm-gold brand accent. Inspired by Stripe Atlas, Linear,
- * and editorial print design. Avoids generic Tailwind saturation.
- * ================================================================= */
-:root {
-  /* Brand: warm champagne gold. Used for win states, focus rings,
-     and the single "value" accent throughout. */
-  --brand: #c9a96e;
-  --brand-soft: #c9a96e1f;
-  --brand-strong: #b89456;
-
-  /* Semantic accents. Restrained, warm-leaning. */
-  --accent-pending: #cf9d61;       /* dusty amber, less screaming than #f59e0b */
-  --accent-completed: #e8e1d4;     /* warm cream white, "finalized" */
-  --accent-positive: #c9a96e;      /* brand gold, used for wins */
-  --accent-negative: #a8746f;      /* dusty burgundy-rose */
-  --accent-top: #e8c987;           /* brighter gold for top-tier emphasis */
-
-  /* Surface elevation. Exactly three levels (base, surface, elevated). */
-  --surface-base: #08080a;          /* canvas, warm off-black */
-  --surface: #101013;               /* card / panel base */
-  --surface-elevated: #18181d;      /* hover / popover */
-  --surface-border: rgba(245, 240, 232, 0.07);
-  --surface-border-strong: rgba(245, 240, 232, 0.14);
-
-  /* Type. Warm off-whites and grays. */
-  --text-primary: #f5f0e8;
-  --text-secondary: #a8a39a;
-  --text-tertiary: #6a655e;
-}
-
-/* =================================================================
- * Premium micro-animations
- * ================================================================= */
-
 /* Live data pulse: fades in/out behind a small dot.
    The transform-box / transform-origin pair is critical: SVG elements
    default to (0,0) as the transform origin, which would scale the
@@ -308,23 +270,9 @@
   }
 }
 
-/* =================================================================
- * PLATINUM MONOCHROME — the dashboard design system.
- *
- * Hierarchy is carried by a warm brightness ladder, never by hue.
- * A single near-white accent (#e8f0ff) is rationed to the few
- * elements that matter (the live dot, the active nav, the one number
- * that counts, the top row); everything else is warm-neutral grey.
- * No gold, amber, or any saturated chroma.
- *
- * This block is intentionally LAST so it supersedes the legacy warm
- * tokens and gold utility classes above while components are migrated
- * onto the new variables — nothing renders gold even before its
- * component is rewritten.
- * ================================================================= */
+/* Shared dashboard and admin colors. */
 :root {
   --canvas: #0a0908;
-  --canvas-2: #0d0c0a;
   --line: rgba(236, 234, 230, 0.07);
   --line-2: rgba(236, 234, 230, 0.12);
   --line-3: rgba(236, 234, 230, 0.18);
@@ -332,20 +280,11 @@
   --platinum: #ededec;
   --muted: #8a8a86;
   --muted-2: #6c6b66;
-  --faint: #525049;
 
-  /* Repoint legacy accent tokens to the monochrome ladder. */
   --brand: #e8f0ff;
-  --brand-soft: rgba(232, 240, 255, 0.10);
-  --brand-strong: #ededec;
-  --accent-pending: #8a8a86;
-  --accent-completed: #ededec;
   --accent-positive: #e8f0ff;
-  --accent-negative: #8a8a86;
-  --accent-top: #ffffff;
   --surface-base: #0a0908;
   --surface: #0d0c0a;
-  --surface-elevated: #141318;
   --surface-border: var(--line);
   --surface-border-strong: var(--line-2);
   --text-primary: #ededec;
@@ -376,30 +315,19 @@ body::before {
 /* Display face (Space Grotesk) for headings and large numerals. */
 .font-display { font-family: var(--font-display), 'Space Grotesk', sans-serif; }
 
-/* Monochrome repoint of the legacy semantic utilities, so any
-   not-yet-migrated component renders on-system instead of gold. */
 .text-gold        { color: var(--white); }
 .text-gold-bright { color: #ffffff; }
-.text-cream       { color: var(--platinum); }
 .text-amber-warm  { color: var(--muted); }
 .text-burgundy    { color: var(--muted); }
 
 .bg-gold-soft       { background-color: rgba(232, 240, 255, 0.08); }
-.bg-gold-tint       { background-color: rgba(232, 240, 255, 0.14); }
-.bg-amber-warm-soft { background-color: rgba(236, 234, 230, 0.06); }
-.bg-cream-soft      { background-color: rgba(236, 234, 230, 0.06); }
-.bg-cream-tint      { background-color: rgba(236, 234, 230, 0.12); }
 .bg-burgundy-soft   { background-color: rgba(236, 234, 230, 0.05); }
 
 .border-gold-soft       { border-color: var(--line-2); }
-.border-amber-warm-soft { border-color: var(--line-2); }
-.border-cream-soft      { border-color: var(--line-2); }
 .border-burgundy-soft   { border-color: var(--line-2); }
 .border-gold-strong     { border-color: var(--line-3); }
 
-.ring-gold-soft   { box-shadow: 0 0 0 1px rgba(232, 240, 255, 0.20); }
 .dot-gold  { background-color: var(--white); }
-.dot-amber { background-color: var(--muted); }
 .hover-bg-warm:hover { background-color: rgba(236, 234, 230, 0.04); }
 
 .dashboard-surface,

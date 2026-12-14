@@ -41,6 +41,7 @@ const document = {
   removeEventListener(type, listener) { assert.equal(type, 'visibilitychange'); listeners.delete(listener) },
 }
 const modules = new Map()
+let chartLoads = 0
 function load(path, extra = '') {
   if (modules.has(path)) return modules.get(path)
   const module = { exports: {} }
@@ -49,6 +50,7 @@ function load(path, extra = '') {
   }).outputText, {
     module, exports: module.exports, window, document, Error, URLSearchParams, CustomEvent,
     require: (name) => {
+      if (name === 'recharts') chartLoads++
       if (!name.startsWith('@/') && !name.startsWith('.')) return require(name)
       const file = name.startsWith('@/') ? 'src/' + name.slice(2) : join(dirname(path), name)
       if (file.endsWith('.json')) return { default: JSON.parse(readFileSync(file, 'utf8')) }
@@ -371,7 +373,9 @@ try {
   assert.match(markup(), /Queued for validation/)
   const historyToggle = () => renderer.root.findAllByType('button').find((button) => button.children.some((child) => typeof child !== 'string' && child.children.some((text) => text === 'Show score history' || text === 'Hide score history')))
   assert.equal(historyToggle().props['aria-expanded'], false)
+  assert.equal(chartLoads, 0, 'a phone with collapsed history should not load the chart library')
   await act(async () => { historyToggle().props.onClick() })
+  assert.equal(chartLoads, 0, 'an empty chart needs no plotting code')
   assert.equal(historyToggle().props['aria-expanded'], true, 'score history can expand without reloading the competition')
   assert.equal(calls.length, 4, 'opening score history reuses existing public scores')
   await act(async () => { historyToggle().props.onClick() })
@@ -447,6 +451,12 @@ try {
   assert.equal(roundSelect().props.value, nov7.round_id, 'the initial view retains the latest round')
   const renderedText = (node) => node.children.map((child) => typeof child === 'string' ? child : renderedText(child)).join('')
   const championBeforeSelection = renderedText(renderer.root.findByProps({ 'aria-label': 'Current champion' }))
+  assert.equal(chartLoads, 0, 'a populated but collapsed chart is also deferred')
+  await act(async () => { historyToggle().props.onClick() })
+  assert.equal(chartLoads, 1, 'a visible score series loads the chart')
+  assert.match(markup(), /First published champion score/)
+  assert.doesNotMatch(markup(), /Loading chart|Chart unavailable/)
+  await act(async () => { historyToggle().props.onClick() })
   await act(async () => { roundSelect().props.onChange(nov6.round_id) })
   assert.equal(roundSelect().props.value, nov6.round_id)
   assert.ok(calls.some((url) => url.includes(`/rounds/${nov6.round_id}/submissions`)))
