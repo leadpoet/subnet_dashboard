@@ -736,8 +736,25 @@ function EvaluationRunSummary({ submission }: { submission: CompetitionSubmissio
   </details>
 }
 
-function Pagination({ page, hasNext, onPrevious, onNext, label, loading = false }: { page: number; hasNext: boolean; onPrevious: () => void; onNext: () => void; label?: string; loading?: boolean }) {
-  return <nav aria-label="Submission pages" className="mt-4 flex items-center justify-between gap-3 text-[12px] text-[var(--muted)]"><span aria-live="polite">{label ? `${label} · ` : ''}Page {page + 1}</span><div className="flex gap-2"><button type="button" disabled={loading || page === 0} onClick={onPrevious} className={secondaryButtonClass}>Previous</button><button type="button" disabled={loading || !hasNext} onClick={onNext} className={secondaryButtonClass}>Next</button></div></nav>
+function Pagination({ page, hasNext, onPrevious, onNext, label, loadingPage }: {
+  page: number
+  hasNext: boolean
+  onPrevious: () => void
+  onNext: () => void
+  label?: string
+  loadingPage?: number
+}) {
+  const loading = loadingPage !== undefined
+  return <nav aria-label="Submission pages" className="mt-4 flex items-center justify-between gap-3 text-[12px] leading-4 text-[var(--muted)]">
+    <span aria-live="polite">
+      {label && `${label} · `}
+      {loading ? `Loading page ${loadingPage}…` : <>Page {page + 1}</>}
+    </span>
+    <div className="flex gap-2">
+      <button type="button" disabled={loading || page === 0} onClick={onPrevious} className={secondaryButtonClass}>Previous</button>
+      <button type="button" disabled={loading || !hasNext} onClick={onNext} className={secondaryButtonClass}>Next</button>
+    </div>
+  </nav>
 }
 
 type HistoryTarget = { day: string; hotkey: string; cursors: string[] }
@@ -815,7 +832,6 @@ function HistoryResults({ active, target, onNavigate }: {
 
   return <>
     {error && <div role="status" className="mb-3"><InlineNotice>{error} {history && 'Showing the last available history.'} <button type="button" className="underline" onClick={() => onNavigate(target.cursors)}>Retry</button></InlineNotice></div>}
-    {loading && history && <p role="status" className="mb-3 text-xs text-[var(--muted)]">Loading page {target.cursors.length + 1}…</p>}
     {!history ? (loading ? <SubmissionRowsLoading /> : null) : history.entries.length ? (
       <div className="overflow-x-auto rounded-lg border border-[var(--line)]">
         <table className="w-full table-fixed text-left">
@@ -861,7 +877,7 @@ function HistoryResults({ active, target, onNavigate }: {
     <Pagination
       page={cursors.length}
       hasNext={Boolean(history?.nextCursor)}
-      loading={loading}
+      loadingPage={loading ? target.cursors.length + 1 : undefined}
       onPrevious={() => { setSelected(null); onNavigate(cursors.slice(0, -1)) }}
       onNext={() => {
         if (!history?.nextCursor) return
@@ -1019,7 +1035,13 @@ function SourcePanel({ submission, cancelled, code, codeState, selectedFile, onS
   const availableAt = submission.code.availableAt ? formatUtc(submission.code.availableAt) : null
   return <div className="min-w-0"><h4 className="font-display text-[20px] font-medium text-[var(--platinum)]">Source code</h4>
     {codeState === 'idle' ? <div className="mt-4"><button type="button" disabled={!submission.code.available} onClick={onRequest} className={secondaryButtonClass}>{submission.code.available ? 'View source' : 'Source locked'}</button>{!submission.code.available ? <p className="mt-2 font-mono text-[12px] text-[var(--muted-2)]">{availableAt ? `Available ${availableAt}` : 'Awaiting source release'}</p> : null}</div> : null}
-    {codeState === 'loading' ? <div className="mt-4 h-20 shimmer rounded-md" /> : null}{codeState === 'gated' ? <div className="mt-4"><InlineNotice>Source is not public yet. Release follows this round’s schedule.</InlineNotice></div> : null}{codeState === 'error' ? <div className="mt-4"><InlineNotice>Released source is temporarily unavailable. <button type="button" onClick={onRequest} className={`mt-2 ${secondaryButtonClass}`}>Retry source</button></InlineNotice></div> : null}
+    {codeState === 'loading' && <div className="mt-4 h-20 shimmer rounded-md" />}
+    {(codeState === 'gated' || codeState === 'error') && <div className="mt-4">
+      <InlineNotice>
+        {codeState === 'gated' ? 'Source is not public yet. Release follows this round’s schedule.' : 'Released source is temporarily unavailable.'}
+        {' '}<button type="button" onClick={onRequest} className={`mt-2 ${secondaryButtonClass}`}>Retry source</button>
+      </InlineNotice>
+    </div>}
     {codeState === 'available' && code ? <div className="mt-4 overflow-hidden rounded-md border border-[var(--line)]"><div className="border-b border-[var(--line)] bg-[var(--canvas)] p-3"><span className={filterLabelClass}>Source file</span>{code.files.length ? <CompetitionSelect label="Source file" value={selectedFile?.path ?? code.files[0].path} onChange={onSelectFile} options={code.files.map((file) => ({ value: file.path, label: file.path }))} mono /> : null}</div>{selectedFile ? <pre className="max-h-[420px] overflow-auto bg-[#070707] p-3 text-[12px] leading-[1.65] text-[var(--muted)]"><code>{selectedFile.content}</code></pre> : <p className="p-3 text-[12px] text-[var(--muted-2)]">No text files were released.</p>}{code.truncated ? <p className="border-t border-[var(--line)] px-3 py-2 text-[12px] text-[var(--muted-2)]">Some files are omitted from this preview.</p> : null}</div> : null}
   </div>
 }

@@ -706,6 +706,7 @@ try {
     if (url.endsWith('/submissions')) return Response.json({ round_id: round.round_id, submissions: [{ ...baseline, code: { available: true } }, competitor] })
     if (url.endsWith('/code')) {
       sourceAttempts += 1
+      if (sourceAttempts === 2) return new Response(null, { status: 403 })
       return sourceAttempts === 1 ? Response.json({ error: 'temporary failure' }, { status: 502 }) : Response.json({
         submission_id: 'baseline', files: [{ path: 'agent.py', content: 'recovered source' }, { path: 'README.md', content: 'source readme' }],
       })
@@ -720,13 +721,18 @@ try {
   assert.ok(sourceButton('Retry source'), 'a failed source request must offer an immediate retry')
   await act(async () => { sourceButton('Retry source').props.onClick() })
   assert.equal(sourceAttempts, 2)
+  assert.match(markup(), /Source is not public yet/)
+  assert.doesNotMatch(markup(), /recovered source|source readme/)
+  assert.ok(sourceButton('Retry source'), 'a release delay must be retryable while the row still says available')
+  await act(async () => { sourceButton('Retry source').props.onClick() })
+  assert.equal(sourceAttempts, 3)
   assert.match(markup(), /recovered source/)
   await act(async () => { renderer.root.findAllByType(CompetitionSelect).find((select) => select.props.label === 'Source file').props.onChange('README.md') })
   assert.match(markup(), /source readme/)
   assert.doesNotMatch(markup(), /recovered source|Released source is temporarily unavailable/)
   await advance(60_000)
   assert.match(markup(), /source readme/, 'refreshing a released submission keeps the selected file')
-  assert.equal(sourceAttempts, 2, 'polling does not download source again')
+  assert.equal(sourceAttempts, 3, 'polling does not download source again')
   const clearFilters = () => sourceButton('Clear filters')
   assert.equal(clearFilters().props.disabled, true)
   await act(async () => { renderer.root.findByType('input').props.onChange({ target: { value: '5Competitor' } }) })
@@ -734,11 +740,12 @@ try {
   assert.equal(clearFilters().props.disabled, false)
   await act(async () => { clearFilters().props.onClick() })
   assert.match(markup(), /source readme/, 'clearing a filter restores the selected file without a new request')
-  assert.equal(sourceAttempts, 2)
+  assert.equal(sourceAttempts, 3)
   respond = publicResponse
   await advance(60_000)
   assert.doesNotMatch(markup(), /source readme|recovered source/, 'a new source lock must remove the open preview')
   assert.equal(sourceButton('Source locked').props.disabled, true)
+  assert.equal(sourceButton('Retry source'), undefined)
   await unmount()
 
   // Selecting the same ID again must not make an old response current.
@@ -851,12 +858,16 @@ try {
   await unmount()
 
   let pageFailure = true
+  const nextHistory = deferred()
   const oldHistory = deferred()
   respond = async (url) => {
     if (!url.includes('/history?')) return publicResponse(url)
     const params = new URLSearchParams(url.split('?')[1])
     if (params.get('hotkey') === 'OldMiner') await oldHistory.promise
-    if (params.get('cursor') && pageFailure) return new Response(null, { status: 503 })
+    if (params.get('cursor')) {
+      if (pageFailure) return new Response(null, { status: 503 })
+      await nextHistory.promise
+    }
     return Response.json({ rounds: [{ ...round, status: 'published' }], submissions: [{ ...competitor,
       round_id: round.round_id, miner_hotkey: params.get('hotkey') || 'AllMiners', final_score: 0,
     }], next_cursor: params.get('cursor') ? null : 'next_page' })
@@ -882,6 +893,10 @@ try {
   assert.match(markup(), /Showing the last available history/)
   pageFailure = false
   await act(async () => { buttonWith('Retry').props.onClick() })
+  assert.equal(cellText(renderer.root.findByProps({ 'aria-live': 'polite' })), 'Loading page 2…')
+  assert.match(markup(), /NewMiner/, 'keep the last confirmed rows until the page arrives')
+  assert.ok(pageButton('Next').props.disabled)
+  await act(async () => { nextHistory.resolve() })
   assert.equal(renderer.root.findByProps({ 'aria-live': 'polite' }).children.at(-1), '2')
   assert.ok(calls.some((url) => url.includes('cursor=next_page') && url.includes('hotkey=NewMiner') && url.includes('day=2026-11-22')))
   const normalHistory = respond

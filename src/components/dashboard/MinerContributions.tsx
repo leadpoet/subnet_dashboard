@@ -27,6 +27,7 @@ export function MinerContributions({ active }: { active: boolean }) {
   const failed = failedTarget === target
   // A retry has a new target even if its cursor is the same. Automatic polls reuse it.
   const loading = pages !== target && !failed
+  const hasPages = pages.length > 1 || Boolean(page?.next)
   const payout = page?.latest_payout
   const refresh = useCallback(async (signal: AbortSignal) => {
     try {
@@ -73,16 +74,19 @@ export function MinerContributions({ active }: { active: boolean }) {
     </table> : <p role="status" className="mt-5 border-y border-[var(--line)] py-5 text-sm text-[var(--muted)]">
       {page ? 'No miner contributions on this page yet.' : failed ? 'Miner contributions are temporarily unavailable.' : 'Loading miner contributions…'}
     </p>}
-    {(loading || failed) && <p role="status" className="mt-3 text-xs text-[var(--muted)]">
-      {failed ? <>
-        {pages.length !== target.length ? 'Page unavailable. Showing the last confirmed rows.' : page ? 'Refresh unavailable. Showing the last confirmed rows.' : null}
-        {' '}<button type="button" className="underline" onClick={() => setTarget([...target])}>Retry</button>
-      </> : <>Loading page {target.length}…</>}
-    </p>}
-    {(pages.length > 1 || page?.next) && <nav aria-label="Miner pages" className="mt-4 flex items-center justify-end gap-4 text-sm text-[var(--platinum)]">
-      <button type="button" disabled={pages.length === 1 || loading} onClick={() => setTarget(pages.slice(0, -1))} className="min-h-11 disabled:opacity-40">Previous</button>
-      <span className="text-[var(--muted)]">Page {pages.length}</span>
-      <button type="button" disabled={!page?.next || loading} onClick={() => { if (page?.next) setTarget([...pages, page.next]) }} className="min-h-11 disabled:opacity-40">Next</button>
-    </nav>}
+    {(hasPages || loading || failed) && <div className="mt-4 flex items-center gap-3">
+      <p role="status" className="min-w-0 flex-1 text-xs text-[var(--muted)]">
+        {loading && <>Loading page {target.length}…</>}
+        {failed && <>
+          {pages.length !== target.length ? 'Page unavailable. Showing the last confirmed rows.' : page ? 'Refresh unavailable. Showing the last confirmed rows.' : null}
+          {' '}<button type="button" className="underline" onClick={() => setTarget([...target])}>Retry</button>
+        </>}
+      </p>
+      {hasPages && <nav aria-label="Miner pages" className="flex shrink-0 items-center gap-4 text-sm text-[var(--platinum)]">
+        <button type="button" disabled={pages.length === 1 || loading} onClick={() => setTarget(pages.slice(0, -1))} className="min-h-11 disabled:opacity-40">Previous</button>
+        <span aria-live="polite" className="text-[var(--muted)]">Page {pages.length}</span>
+        <button type="button" disabled={!page?.next || loading} onClick={() => { if (page?.next) setTarget([...pages, page.next]) }} className="min-h-11 disabled:opacity-40">Next</button>
+      </nav>}
+    </div>}
   </section>
 }
