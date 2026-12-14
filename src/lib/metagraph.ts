@@ -946,6 +946,11 @@ export async function fetchMetagraph(): Promise<MetagraphData> {
   return withLiveBlock(await fetchMetagraphSnapshot())
 }
 
+// Readiness needs a populated cache, never the extra best-head RPC for the live clock.
+export async function warmMetagraphSnapshot(): Promise<void> {
+  await fetchMetagraphSnapshot()
+}
+
 export async function fetchValidatorIdentities() {
   const { names, hotkeyToUid } = await fetchMetagraphSnapshot()
   // The archive checks each name against its registration before displaying it.

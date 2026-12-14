@@ -18,8 +18,20 @@ async function check(overrides = {}) {
   const deadlines = []
   const signals = new Map()
   let metagraphReads = 0
+  let clockReads = 0
+  let deadline
+  const warmMetagraphSnapshot = async () => {
+    metagraphReads += 1
+    if (scenario.metagraphError) throw new Error('Metagraph unavailable')
+    if (scenario.stalled) await new Promise(() => {})
+  }
   const context = {
     Error,
+    setTimeout(callback, ms) {
+      deadline = { callback, ms }
+      return deadline
+    },
+    clearTimeout(id) { if (deadline === id) deadline = undefined },
     process: { env: {}, memoryUsage: () => ({ rss: scenario.rssMb * megabyte }) },
     // Virtual time avoids a wall-clock wait while exercising the actual route
     // and proxy, including the signal's deadline and cancellation behavior.
@@ -59,14 +71,24 @@ async function check(overrides = {}) {
     'next/server': next,
     '@/lib/arena-public-proxy': proxy,
     '@/lib/metagraph': {
+      warmMetagraphSnapshot,
       async fetchMetagraph() {
-        metagraphReads += 1
-        if (scenario.metagraphError) throw new Error('Metagraph unavailable')
+        clockReads += 1
+        await warmMetagraphSnapshot()
       },
       getMetagraphCacheHealth: () => scenario.metagraph,
     },
   })
-  const response = await route.GET()
+  const pending = route.GET()
+  const startedImmediately = metagraphReads
+  if (scenario.stalled) {
+    assert.equal(deadline?.ms, 8_000, 'snapshot wait must end before the 10-second deployment probe')
+    deadline.callback()
+  }
+  const response = await pending
+  assert.equal(clockReads, 0, 'readiness must not request the live best block')
+  assert.equal(startedImmediately, 1, 'start warming the snapshot alongside Arena')
+  assert.equal(deadline, undefined, 'release the readiness timer after each response')
   assert.deepEqual(deadlines, [8_000], 'Readiness must use the existing public request deadline')
   assert.equal(metagraphReads, 1, 'Arena failures must not bypass the metagraph check')
   assert.equal(response.headers.get('Cache-Control'), 'no-store')
@@ -87,6 +109,10 @@ for (const status of [400, 503]) {
   assert.equal(error.body.checks.arena.status, status)
   assert.equal(error.body.checks.arena.detail, `Arena returned HTTP ${status}`)
 }
+const cold = await check({ stalled: true, metagraph: { available: false, ageMs: null, refreshing: true } })
+assert.equal(cold.status, 503, 'a stuck cold read must return degraded until the cache is populated')
+assert.equal(cold.body.checks.metagraphCache.refreshing, true)
+assert.equal(cold.body.checks.arena.ok, true)
 const timeout = await check({ latencyMs: 8_001 })
 assert.equal(timeout.status, 503)
 assert.equal(timeout.body.checks.arena.status, null)

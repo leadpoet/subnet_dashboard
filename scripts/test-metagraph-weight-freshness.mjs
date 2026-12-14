@@ -260,6 +260,8 @@ try {
     clearMetagraphCache,
     fetchMetagraph,
     fetchValidatorIdentities,
+    warmMetagraphSnapshot,
+    getMetagraphCacheHealth,
     fetchMetagraphFresh,
     setMetagraphCache,
     decodeSubnetStateTotalStakeRao,
@@ -350,6 +352,15 @@ try {
 
   clearMetagraphCache()
   blockMode = 'finalized'
+  liveBestHeadCalls = 0
+  const beforeWarm = neuronReads
+  await warmMetagraphSnapshot()
+  assert.equal(getMetagraphCacheHealth().available, true, 'the first readiness probe seeds the cache')
+  await warmMetagraphSnapshot()
+  assert.equal(neuronReads - beforeWarm, 1, 'a second readiness probe reuses the snapshot')
+  assert.equal(liveBestHeadCalls, 0, 'warming and rechecking the snapshot need no live clock')
+
+  clearMetagraphCache()
   const beforeColdRead = neuronReads
   liveBestHeadCalls = 0
   const [archiveIdentities, liveCachedRead] = await Promise.all([fetchValidatorIdentities(), fetchMetagraph()])
