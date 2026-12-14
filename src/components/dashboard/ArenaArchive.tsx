@@ -1,10 +1,10 @@
 'use client'
 
-import { Fragment, createContext, useCallback, useContext, useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { Fragment, Suspense, lazy, createContext, useCallback, useContext, useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { Check, ChevronDown, ChevronRight, ChevronUp } from 'lucide-react'
 import * as Popover from '@radix-ui/react-popover'
 import * as Select from '@radix-ui/react-select'
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { ErrorBoundary } from '@/components/shared/ErrorBoundary'
 import { useVisiblePolling } from '@/lib/hooks/useVisiblePolling'
 import {
   COMPANY_CHECK_LABELS,
@@ -52,6 +52,7 @@ import {
 } from '@/lib/research-lab-competition'
 
 type ReleaseState = 'idle' | 'loading' | 'available' | 'gated' | 'error'
+const ScoreHistoryPlot = lazy(() => import('./ScoreHistoryPlot'))
 const ValidatorNamesContext = createContext<Record<string, string>>({})
 const utcDateTimeFormatter = new Intl.DateTimeFormat('en-US', {
   month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -393,7 +394,7 @@ function RoundSummary({ round }: { round: CompetitionRoundSummary }) {
         <summary className="flex cursor-pointer list-none items-center justify-between py-3 text-[12px] text-[var(--muted)] transition-colors hover:text-[var(--white)] [&::-webkit-details-marker]:hidden">Round details<ChevronDown aria-hidden className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180" /></summary>
         <dl className="grid grid-cols-2 gap-x-4 gap-y-5 pb-5 pt-1 sm:grid-cols-[calc((100%-2rem)/3+1rem)_minmax(0,1fr)_minmax(0,1fr)]">
           <RoundDetail label="Defending champion score" note={baselineScore === null ? null : evaluationComplete ? (round.publishedAt ? `Published ${formatUtc(round.publishedAt)}` : 'Published result') : round.status === 'scored' ? 'Final result pending' : 'Round still in progress'}>{baselineScore === null ? 'Awaiting score' : formatCompetitionScore(baselineScore)}</RoundDetail>
-          {round.champion ? <RoundDetail label="Champion" note={<>{championMetricDetail(round, round.champion.finalScore)}{round.promotionStatus === 'superseded' ? <> This round’s champion was not promoted because a newer evaluation day was published.</> : null}</>}><span className="font-mono">{shortHotkey(round.champion.minerHotkey)}</span></RoundDetail>
+          {round.champion ? <RoundDetail label="Champion" note={<>{championMetricDetail(round, round.champion.finalScore)}{round.promotionStatus === 'superseded' ? <> This round’s champion was not promoted because a newer evaluation day was published.</> : null}</>}><span className="font-mono">{shortId(round.champion.minerHotkey)}</span></RoundDetail>
             : round.cancelReason ? <RoundDetail label="Promotion" note={humanize(round.cancelReason)}>No champion was published</RoundDetail>
               : <RoundDetail label="Promotion" note={evaluationComplete ? 'No new champion was published' : null}>{evaluationComplete ? (round.promotionStatus ?? 'not_required') === 'not_required' && baselineScore !== null ? 'Champion held' : humanize(round.promotionStatus ?? 'not required') : 'Pending'}</RoundDetail>}
           <RoundDetail label="Promotion margin">+{formatCompetitionScore(round.promotionMargin)} points</RoundDetail>
@@ -411,22 +412,15 @@ function RoundDetail({ label, note, children }: { label: string; note?: ReactNod
 }
 
 function ChampionScoreHistory({ points }: { points: CompetitionScoreHistoryPoint[] }) {
-  const maxScore = Math.max(0, ...points.map((point) => point.score))
-  const upperBound = Math.max(5, Math.ceil((maxScore + Math.max(1, maxScore / 10)) / 5) * 5)
-  const ticks = [0, upperBound / 2, upperBound]
   return <div className="min-w-0" role="region" aria-label="Champion score by day">
     <h3 className="text-[14px] text-[var(--platinum)]">Champion score by day <span className="text-[12px] text-[var(--muted-2)]">/100</span></h3>
     {points.length ? <>
       <div className="mt-3 h-[180px] w-full min-w-0">
-        <ResponsiveContainer width="100%" height="100%" minWidth={0} initialDimension={{ width: 320, height: 180 }}>
-          <LineChart data={points} accessibilityLayer margin={{ top: 8, right: 9, bottom: 0, left: 0 }}>
-            <CartesianGrid vertical={false} stroke="var(--line)" strokeDasharray="3 5" />
-            <XAxis dataKey="timestamp" type="number" scale="time" domain={points.length === 1 ? [points[0].timestamp - 43_200_000, points[0].timestamp + 43_200_000] : ['dataMin', 'dataMax']} ticks={historyTicks(points)} tickFormatter={formatHistoryDate} stroke="var(--line)" tick={{ fill: 'var(--muted-2)', fontSize: 12 }} tickLine={false} axisLine={false} minTickGap={25} tickMargin={10} />
-            <YAxis domain={[0, upperBound]} ticks={ticks} tick={{ fill: 'var(--muted-2)', fontSize: 12 }} tickLine={false} axisLine={false} width={30} tickMargin={8} />
-            <Tooltip content={<ScoreHistoryTooltip />} cursor={{ stroke: 'var(--line-3)', strokeDasharray: '3 3' }} />
-            <Line type="linear" dataKey="score" name="Champion score" stroke="var(--brand)" strokeWidth={2} dot={{ r: 3, fill: 'var(--brand)', stroke: 'none' }} activeDot={{ r: 5, stroke: 'var(--surface)', strokeWidth: 2 }} isAnimationActive={false} />
-          </LineChart>
-        </ResponsiveContainer>
+        <ErrorBoundary label="Score history" fallback={() => <p role="alert">Chart unavailable. Reload to try again.</p>}>
+          <Suspense fallback={<div role="status" className="shimmer h-full rounded-md"><span className="sr-only">Loading chart…</span></div>}>
+            <ScoreHistoryPlot points={points} formatDate={formatHistoryDate} tooltip={<ScoreHistoryTooltip />} />
+          </Suspense>
+        </ErrorBoundary>
       </div>
       <p className="mt-2 text-[12px] text-[var(--muted)]">{points.length === 1 ? 'First published champion score' : `${formatHistoryDate(points[0].timestamp)} – ${formatHistoryDate(points[points.length - 1].timestamp)} · UTC`} · The champion’s score on each day’s ICPs.</p>
     </> : <div className="mt-3 flex h-[180px] items-center justify-center rounded-md border border-dashed border-[var(--line)] text-[12px] text-[var(--muted-2)]">No champion scores yet.</div>}
@@ -440,12 +434,7 @@ function ScoreHistoryTooltip({ active, payload }: { active?: boolean; payload?: 
     : point.challengerScore !== null ? <div className="mt-1 text-[var(--muted)]">Top challenger {formatCompetitionScore(point.challengerScore)} · {point.promotionStatus === 'pending' ? 'promotion pending' : 'not promoted'}</div>
       : point.championNotRerun ? <div className="mt-1 text-[var(--muted)]">A different defending champion ran this round</div>
         : <div className="mt-1 text-[var(--muted)]">Champion held the title</div>
-  return <div className="rounded-md border border-[var(--line-3)] bg-[var(--surface)] px-3 py-2 text-[12px] shadow-lg"><div className="text-[var(--muted)]">Evaluation · {formatUtcDate(point.evaluationDate)}</div><div className="mt-1 font-mono text-[var(--platinum)]">{point.newChampion ? 'New champion' : point.championNotRerun ? 'Previous champion' : 'Champion'} {formatCompetitionScore(point.score)} /100</div><div className="mt-1 font-mono text-[var(--muted)]" title={point.championHotkey ?? undefined}>{point.championHotkey ? shortHotkey(point.championHotkey) : 'Miner unavailable'}</div>{detail}</div>
-}
-
-function historyTicks(points: CompetitionScoreHistoryPoint[]): number[] {
-  if (points.length <= 1) return points.map((point) => point.timestamp)
-  return [...new Set([points[0].timestamp, points[Math.floor((points.length - 1) / 2)].timestamp, points[points.length - 1].timestamp])]
+  return <div className="rounded-md border border-[var(--line-3)] bg-[var(--surface)] px-3 py-2 text-[12px] shadow-lg"><div className="text-[var(--muted)]">Evaluation · {formatUtcDate(point.evaluationDate)}</div><div className="mt-1 font-mono text-[var(--platinum)]">{point.newChampion ? 'New champion' : point.championNotRerun ? 'Previous champion' : 'Champion'} {formatCompetitionScore(point.score)} /100</div><div className="mt-1 font-mono text-[var(--muted)]" title={point.championHotkey ?? undefined}>{point.championHotkey ? shortId(point.championHotkey) : 'Miner unavailable'}</div>{detail}</div>
 }
 
 function formatHistoryDate(value: number): string {
@@ -772,7 +761,7 @@ function HistoryResults({ active, target, onNavigate }: {
                 <td className="px-4 py-3">
                   <button type="button" aria-expanded={expanded} aria-controls={`evaluation-${key}`}
                     onClick={() => setSelected(expanded ? null : key)} className={evaluationRowButtonClass} title={miner ?? undefined}>
-                    <span className="block break-words font-mono text-[12px] text-[var(--platinum)]">{miner ? shortHotkey(miner) : 'Defending champion'}</span>
+                    <span className="block break-words font-mono text-[12px] text-[var(--platinum)]">{miner ? shortId(miner) : 'Defending champion'}</span>
                     <span className="mt-1 block text-[12px] text-[var(--muted)]">
                       {submission.isBaseline && (miner ? 'Defending champion · ' : 'Run by organizer · ')}
                       {submission.isChampion && !submission.isBaseline && 'Champion · '}
@@ -823,7 +812,7 @@ function SubmissionTable({ submissions, round, selectedId, onSelect, expandedCon
             <td className="p-0">
               <button id={`evaluation-toggle-${submission.submissionId}`} type="button" onClick={() => onSelect(submission.submissionId)} className={`w-full px-4 py-4 ${evaluationRowButtonClass}`} aria-expanded={selected} aria-controls={`submission-${submission.submissionId}`} title={submission.submissionId}>
                 <span className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="font-mono text-[12px] text-[var(--platinum)]">{shortId(submission.submissionId)}</span>{submission.isBaseline ? <span className="text-[12px] text-[var(--muted)]">Defending champion</span> : null}</span>
-                <span className="mt-1 block font-mono text-[12px] text-[var(--muted)] sm:hidden" title={miner ?? undefined}>{miner ? shortHotkey(miner) : 'Run by organizer'}</span>
+                <span className="mt-1 block font-mono text-[12px] text-[var(--muted)] sm:hidden" title={miner ?? undefined}>{miner ? shortId(miner) : 'Run by organizer'}</span>
                 <span className="mt-2 flex items-center gap-1 text-[12px] text-[var(--platinum)]">{submission.status === 'review_rejected' ? selected ? 'Close review' : 'View review' : selected ? 'Close evaluation' : 'View evaluation'}<ChevronRight aria-hidden className={`h-3.5 w-3.5 transition-transform ${selected ? 'rotate-90' : ''}`} /></span>
               </button>
               <div className="px-4 pb-4 text-[14px] leading-relaxed text-[var(--muted)] sm:hidden"><SubmissionStatus submission={submission} round={round} /></div>
@@ -841,7 +830,7 @@ function SubmissionTable({ submissions, round, selectedId, onSelect, expandedCon
 function ValidatorIdentity({ hotkey, full = false }: { hotkey: string; full?: boolean }) {
   const names = useContext(ValidatorNamesContext)
   const name = Object.hasOwn(names, hotkey) ? names[hotkey] : null
-  return <span title={hotkey} className="break-words">{name ?? (full ? 'Validator' : shortHotkey(hotkey))}{name && !full ? <span className="font-mono"> · {shortHotkey(hotkey)}</span> : null}{full ? <span className="mt-1 block break-all font-mono text-[12px] text-[var(--muted-2)]">{hotkey}</span> : null}</span>
+  return <span title={hotkey} className="break-words">{name ?? (full ? 'Validator' : shortId(hotkey))}{name && !full ? <span className="font-mono"> · {shortId(hotkey)}</span> : null}{full ? <span className="mt-1 block break-all font-mono text-[12px] text-[var(--muted-2)]">{hotkey}</span> : null}</span>
 }
 
 function SubmissionStatus({ submission, round }: { submission: CompetitionSubmission; round: CompetitionRoundSummary }) {
@@ -883,7 +872,7 @@ function PublishedResults({ benchmark, benchmarkState, results, resultsState, ro
   const scores = submission.isBaseline && round.status === 'published'
     ? new Map(benchmark.icps.flatMap((icp) => icp.baselineScore === null ? [] : [[icp.position, icp.baselineScore] as const]))
     : results?.publicScores ?? new Map<number, number>()
-  return <ResultFrame><div className="mb-5 flex flex-wrap gap-5 font-mono text-[14px] text-[var(--platinum)]"><span>{round.status === 'published' ? 'Final score' : 'Provisional score'} {formatCompetitionScore(results?.finalScore ?? submission.finalScore)}</span><span>{submission.isBaseline ? `Defending champion${round.defendingChampion ? ` · ${shortHotkey(round.defendingChampion.minerHotkey)}` : ''}` : shortHotkey(submission.minerHotkey)}</span></div><ScoringAttributionSummary attribution={results?.scoringAttribution ?? null} /><IcpList title={`Public ICPs (${benchmark.benchmarkIcpCount})`} icpSetDate={benchmark.icpSetDate} icps={benchmark.icps} scores={scores} scoringAttribution={results?.scoringAttribution ?? null} companyDiagnostics={results?.companyDiagnostics ?? null} /></ResultFrame>
+  return <ResultFrame><div className="mb-5 flex flex-wrap gap-5 font-mono text-[14px] text-[var(--platinum)]"><span>{round.status === 'published' ? 'Final score' : 'Provisional score'} {formatCompetitionScore(results?.finalScore ?? submission.finalScore)}</span><span>{submission.isBaseline ? `Defending champion${round.defendingChampion ? ` · ${shortId(round.defendingChampion.minerHotkey)}` : ''}` : shortId(submission.minerHotkey)}</span></div><ScoringAttributionSummary attribution={results?.scoringAttribution ?? null} /><IcpList title={`Public ICPs (${benchmark.benchmarkIcpCount})`} icpSetDate={benchmark.icpSetDate} icps={benchmark.icps} scores={scores} scoringAttribution={results?.scoringAttribution ?? null} companyDiagnostics={results?.companyDiagnostics ?? null} /></ResultFrame>
 }
 
 function ResultFrame({ children }: { children: ReactNode }) { return <div><h4 className="font-display text-[20px] font-medium text-[var(--platinum)]">Evaluation results</h4><div className="mt-4">{children}</div></div> }
@@ -894,7 +883,7 @@ function ScoringAttributionSummary({ attribution, loading = false }: { attributi
   const names = useContext(ValidatorNamesContext)
   return <details className="group mb-5 border-y border-[var(--line)]">
     <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-3 text-[12px] text-[var(--muted)] [&::-webkit-details-marker]:hidden">
-      <span>Scored by <span className="ml-1 text-[var(--platinum)]">{loading ? 'Loading…' : attribution?.validators.length ? attribution.validators.map(({ hotkey }) => Object.hasOwn(names, hotkey) ? `${names[hotkey]} (${shortHotkey(hotkey)})` : shortHotkey(hotkey)).join(', ') : 'Unavailable'}</span></span>
+      <span>Scored by <span className="ml-1 text-[var(--platinum)]">{loading ? 'Loading…' : attribution?.validators.length ? attribution.validators.map(({ hotkey }) => Object.hasOwn(names, hotkey) ? `${names[hotkey]} (${shortId(hotkey)})` : shortId(hotkey)).join(', ') : 'Unavailable'}</span></span>
       <ChevronDown aria-hidden className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180" />
     </summary>
     <div className="space-y-3 pb-4">{attribution?.codeVersions?.length ? <CheckoutStateExplanation /> : null}{attribution?.validators.map((validator) => {
@@ -994,7 +983,7 @@ function CopyableHotkey({ hotkey }: { hotkey: string }) {
   const [outcome, setOutcome] = useState<'copied' | 'failed' | null>(null)
   const resetTimer = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(resetTimer.current), [])
-  const short = shortHotkey(hotkey)
+  const short = shortId(hotkey)
   const copy = async () => {
     let next: 'copied' | 'failed' = 'copied'
     try { await navigator.clipboard.writeText(hotkey) } catch { next = 'failed' }
@@ -1006,7 +995,6 @@ function CopyableHotkey({ hotkey }: { hotkey: string }) {
   return <button type="button" onClick={copy} title={hotkey} aria-label={message ?? `Copy hotkey ${short}`} className="relative z-10 inline-block rounded-sm text-left font-mono transition-colors hover:text-[var(--white)]"><span className={message ? 'invisible' : undefined}>{short}</span>{message ? <span className="absolute inset-0 whitespace-nowrap text-[var(--white)]">{message}</span> : null}</button>
 }
 
-function shortHotkey(value: string): string { return value.length > 18 ? `${value.slice(0, 9)}…${value.slice(-6)}` : value }
 function formatUtc(value: string): string { const date = new Date(value); return Number.isFinite(date.getTime()) ? `${utcDateTimeFormatter.format(date)} UTC` : value }
 function formatUtcTime(value: number): string { return Number.isFinite(value) ? `${utcTimeFormatter.format(new Date(value))} UTC` : '' }
 function formatUtcDate(value: string | null): string { if (!value) return 'Date unavailable'; const date = new Date(`${value}T00:00:00Z`); return Number.isFinite(date.getTime()) ? `${utcDateFormatter.format(date)}` : value }

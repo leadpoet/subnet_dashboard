@@ -380,12 +380,24 @@ try {
 
   const component = await readFile(resolve('src/components/dashboard/ArenaArchive.tsx'), 'utf8')
   const renderedModule = { exports: {} }
+  const chartModules = new Map()
+  for (const [name, file] of [
+    ['@/components/shared/ErrorBoundary', 'src/components/shared/ErrorBoundary.tsx'],
+    ['./ScoreHistoryPlot', 'src/components/dashboard/ScoreHistoryPlot.tsx'],
+  ]) {
+    const exports = {}
+    vm.runInNewContext(ts.transpileModule(await readFile(resolve(file), 'utf8'), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+    }).outputText, { exports, require })
+    chartModules.set(name, exports)
+  }
   vm.runInNewContext(ts.transpileModule(component, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText + '\nexports.ValidatorNamesContext = ValidatorNamesContext; exports.RewardSeats = RewardSeats; exports.ChampionScoreHistory = ChampionScoreHistory; exports.ScoreHistoryTooltip = ScoreHistoryTooltip; exports.RoundSummary = RoundSummary; exports.ChampionSummary = ChampionSummary; exports.SubmissionTable = SubmissionTable; exports.PublishedResults = PublishedResults; exports.ScoringAttributionSummary = ScoringAttributionSummary; exports.IcpList = IcpList; exports.CompanyDiagnostics = CompanyDiagnostics; exports.SourcePanel = SourcePanel; exports.EvaluationRunSummary = EvaluationRunSummary; exports.filterSubmissions = filterSubmissions;', {
     module: renderedModule, exports: renderedModule.exports,
     require(name) {
       if (name === '@/lib/research-lab-competition') return require(join(outDir, 'research-lab-competition.js'))
+      if (chartModules.has(name)) return chartModules.get(name)
       // These imports belong to other panels, which this summary must not run.
       if (name === '@/lib/hooks/useVisiblePolling') return {}
       return require(name)
