@@ -10,22 +10,18 @@ export async function GET(_request: Request, context: { params: Promise<{ roundI
   try {
     const { body, status } = await fetchPublicArenaJson(`/arena/v1/rounds/${encodeURIComponent(roundId)}/submissions`)
     if (status !== 200) return NextResponse.json(body, { status, headers: NO_STORE_HEADERS })
-    if (!body || typeof body !== 'object' || Array.isArray(body)) {
-      return NextResponse.json({ error: 'Arena returned invalid public data.' }, { status: 502, headers: NO_STORE_HEADERS })
-    }
-    const source = body as { round_id?: unknown; submissions?: unknown }
-    if (source.round_id !== roundId || !Array.isArray(source.submissions)) {
-      return NextResponse.json({ error: 'Arena returned invalid public data.' }, { status: 502, headers: NO_STORE_HEADERS })
-    }
-    if (source.submissions.some((value) => !value || typeof value !== 'object' || Array.isArray(value))) {
+    const source = body as { round_id?: unknown; submissions?: unknown } | null
+    const rows = source?.submissions
+    if (source?.round_id !== roundId || !Array.isArray(rows) || !rows.every((row) =>
+      typeof row?.submission_id === 'string' && row.submission_id.trim() &&
+      typeof row.miner_hotkey === 'string' && row.miner_hotkey.trim()
+    )) {
       return NextResponse.json({ error: 'Arena returned invalid public data.' }, { status: 502, headers: NO_STORE_HEADERS })
     }
 
     // Add display context only; keep the gateway's competition status unchanged.
-    await Promise.all(source.submissions.map(async (value) => {
-      if (!value || typeof value !== 'object' || Array.isArray(value)) return
-      const submission = value as { status?: unknown; submission_id?: unknown; failure_reason?: unknown }
-      if (submission.status !== 'scoring_failed' || typeof submission.submission_id !== 'string') return
+    await Promise.all(rows.map(async (submission) => {
+      if (submission.status !== 'scoring_failed') return
       const submissionId = publicArenaId(submission.submission_id)
       if (!submissionId) return
       const normalized = normalizeCompetitionSubmissions({ submissions: [submission] })[0]

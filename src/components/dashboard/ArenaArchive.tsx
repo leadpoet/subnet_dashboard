@@ -67,14 +67,10 @@ const historyDateFormatter = new Intl.DateTimeFormat('en-US', {
   month: 'short', day: 'numeric', timeZone: 'UTC',
 })
 
-export function ArenaArchive({
-  onSync,
-  active = true,
-}: { onSync?: () => void; active?: boolean } = {}) {
+export function ArenaArchive({ active = true }: { active?: boolean } = {}) {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [selectedRoundId, setSelectedRoundId] = useState<string | null>(null)
   const [competition, setCompetition] = useState<CompetitionSnapshot | null>(null)
-  const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null)
   const [validatorNames, setValidatorNames] = useState<Record<string, string>>({})
@@ -108,18 +104,15 @@ export function ArenaArchive({
         setSelectedRoundId((current) => current && competitionRoundOptions(normalized).some((round) => round.roundId === current) ? current : null)
         setError(null)
         setLastUpdatedAt(Date.now())
-        onSync?.()
       } else setError('Competition data did not match the public contract.')
     } catch (requestError) {
       setError(errorMessage(requestError, 'Competition data is temporarily unavailable.'))
-    } finally {
-      setLoading(false)
     }
-  }, [onSync])
+  }, [])
 
-  useVisiblePolling(fetchData, 60_000, { enabled: active })
+  useVisiblePolling(fetchData, 60_000, { enabled: active && !historyOpen })
 
-  if (loading && !competition) return <ArchiveLoading />
+  if (!competition && !error) return <ArchiveLoading />
   const roundOptions = competition ? competitionRoundOptions(competition) : []
   const selectedRound = roundOptions.find((round) => round.roundId === selectedRoundId) ?? roundOptions[0] ?? null
   const championRound = competition ? currentChampionRound(competition) : null
@@ -146,7 +139,7 @@ export function ArenaArchive({
         <RoundSummary round={selectedRound} />
         <RoundWorkspace key={selectedRound.roundId} round={selectedRound} active={active} />
       </> : <p className="border-b border-[var(--line)] py-12 text-[14px] text-[var(--muted)]">No production competition round is available.</p>}
-      {error && competition ? <p role="status" className="mt-5 text-[12px] text-[var(--muted)]">Couldn’t refresh.{lastUpdatedAt ? ` Showing data from ${formatUtcTime(lastUpdatedAt)}.` : ' Showing the last update.'}</p> : null}
+      {!historyOpen && error && competition ? <p role="status" className="mt-5 text-[12px] text-[var(--muted)]">Couldn’t refresh.{lastUpdatedAt ? ` Showing data from ${formatUtcTime(lastUpdatedAt)}.` : ' Showing the last update.'}</p> : null}
     </div></ValidatorNamesContext.Provider>
   )
 }
@@ -224,12 +217,17 @@ function ChampionSummary({ round, history = [], active = true, kingHotkey = null
 }
 
 function RoundBrief({ open, latest, replacementCutoff }: { open: CompetitionRoundSummary | null; latest: CompetitionRoundSummary | null; replacementCutoff: string | null }) {
+  const cutoff = open?.submissionCutoff ?? null
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
+    if (!cutoff) return
+    setNow(Date.now())
     const timer = window.setInterval(() => setNow(Date.now()), 30_000)
     return () => window.clearInterval(timer)
-  }, [])
-  const latestRoundId = latest?.status === 'published' ? latest.roundId : null
+  }, [cutoff])
+  // Only a defending champion's hold needs the best challenger score.
+  const latestRoundId = latest?.status === 'published' && !latest.champion && latest.baseline?.finalScore != null
+    ? latest.roundId : null
   const [latestSubmissions, setLatestSubmissions] = useState<{ roundId: string; submissions: CompetitionSubmission[] } | null>(null)
   useEffect(() => {
     if (!latestRoundId) return
@@ -240,7 +238,6 @@ function RoundBrief({ open, latest, replacementCutoff }: { open: CompetitionRoun
     return () => { current = false }
   }, [latestRoundId])
   const outcome = latest ? competitionRoundOutcome(latest, latestSubmissions?.roundId === latest.roundId ? latestSubmissions.submissions : null) : null
-  const cutoff = open?.submissionCutoff ?? null
   const remaining = cutoff ? Date.parse(cutoff) - now : Number.NaN
   if (!cutoff && !outcome) return null
   return <dl className="mt-6 grid gap-5 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4 sm:grid-cols-2 sm:gap-8 md:px-8 md:py-5">
@@ -666,7 +663,7 @@ function filterSubmissions(submissions: CompetitionSubmission[], query: string, 
     if (status === 'evaluating') return submission.evaluation?.state === 'evaluating'
     if (status === 'queued') return submission.evaluation?.state === 'queued' || ['accepted', 'queued'].includes(submission.status)
     if (status === 'retrying') return isSubmissionRetrying(submission)
-    if (status === 'failed') return submission.evaluation?.state === 'failed' || ['scoring_failed', 'review_failed', 'review_rejected'].includes(submission.status)
+    if (status === 'failed') return submission.evaluation?.state === 'failed' || ['scoring_failed', 'review_failed', 'review_rejected', 'provider_blocked', 'evaluation_incomplete'].includes(submission.status)
     if (status === 'rejected') return submission.status === 'review_rejected'
     if (status === 'review') return submission.status === 'review_failed' || ['pending', 'running', 'in_progress', 'error'].includes(submission.codeReview.status ?? '')
     if (status === 'scored') return submission.evaluation?.state === 'completed' || ['scored', 'champion'].includes(submission.status)
@@ -697,52 +694,118 @@ function Pagination({ page, hasNext, onPrevious, onNext, label, loading = false 
   return <nav aria-label="Submission pages" className="mt-4 flex items-center justify-between gap-3 text-[12px] text-[var(--muted)]"><span aria-live="polite">{label ? `${label} · ` : ''}Page {page + 1}</span><div className="flex gap-2"><button type="button" disabled={loading || page === 0} onClick={onPrevious} className={secondaryButtonClass}>Previous</button><button type="button" disabled={loading || !hasNext} onClick={onNext} className={secondaryButtonClass}>Next</button></div></nav>
 }
 
+type HistoryTarget = { day: string; hotkey: string; cursors: string[] }
+
 function CompetitionHistory({ active }: { active: boolean }) {
   const [day, setDay] = useState('')
   const [hotkey, setHotkey] = useState('')
   const hotkeyInputRef = useRef<HTMLInputElement>(null)
-  const [filters, setFilters] = useState({ day: '', hotkey: '' })
-  const [page, setPage] = useState(0)
-  const [cursors, setCursors] = useState<Array<string | null>>([null])
-  const cursor = cursors[page] ?? null
-  const [history, setHistory] = useState<CompetitionHistoryPage | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [selected, setSelected] = useState<string | null>(null)
-  const request = useRef(0)
-  const refresh = useCallback(async () => {
-    const id = ++request.current
-    setLoading(true); setError(null)
-    const query = new URLSearchParams({ hotkey: filters.hotkey })
-    if (cursor) query.set('cursor', cursor)
-    if (filters.day) query.set('day', filters.day)
-    try {
-      const data = normalizeCompetitionHistory(await fetchJson(`/api/research-lab/history?${query}`))
-      if (id !== request.current) return
-      if (!data) throw new Error('History data is unavailable.')
-      setHistory(data)
-    } catch (error) { if (id === request.current) setError(errorMessage(error, 'History is temporarily unavailable.')) }
-    finally { if (id === request.current) setLoading(false) }
-  }, [cursor, filters])
-  useEffect(() => { setHistory(null); setSelected(null); return () => { request.current += 1 } }, [page, filters])
-  useVisiblePolling(refresh, 300_000, { enabled: active })
+  const [target, setTarget] = useState<HistoryTarget>({ day: '', hotkey: '', cursors: [] })
+
   return <section aria-label="Competition history" className="pb-8">
-    <form className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={(event) => { event.preventDefault(); setPage(0); setCursors([null]); setFilters({ day, hotkey: hotkey.trim() }) }}>
+    <form className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={(event) => { event.preventDefault(); setTarget({ day, hotkey: hotkey.trim(), cursors: [] }) }}>
       <label className="flex-1"><span className={filterLabelClass}>Miner hotkey</span><input ref={hotkeyInputRef} type="search" value={hotkey} maxLength={128} pattern="[A-Za-z0-9]*" onChange={(event) => setHotkey(event.target.value.trim())} placeholder="All miners" className={filterClass} /></label>
       <label><span className={filterLabelClass}>Evaluation day</span><input type="date" value={day} onChange={(event) => setDay(event.target.value)} className={filterClass} /></label>
       <button type="submit" className="h-11 rounded-md bg-[var(--white)] px-5 text-[12px] font-medium text-black">Search history</button>
-      {(day || hotkey || filters.day || filters.hotkey) ? <button type="button" onClick={() => { setDay(''); setHotkey(''); setPage(0); setCursors([null]); setFilters({ day: '', hotkey: '' }); hotkeyInputRef.current?.focus() }} className="h-11 rounded-md px-3 text-[12px] text-[var(--muted)]">Clear</button> : null}
+      {(day || hotkey || target.day || target.hotkey) ? <button type="button" onClick={() => { setDay(''); setHotkey(''); setTarget({ day: '', hotkey: '', cursors: [] }); hotkeyInputRef.current?.focus() }} className="h-11 rounded-md px-3 text-[12px] text-[var(--muted)]">Clear</button> : null}
     </form>
-    {error && <div className="mb-3"><InlineNotice>{error} {history && 'Showing the last available history.'} <button type="button" className="underline" onClick={() => void refresh()}>Retry</button></InlineNotice></div>}
-    {!history ? (loading ? <SubmissionRowsLoading /> : null) : history.entries.length ? (
-      <div className="overflow-x-auto rounded-lg border border-[var(--line)]"><table className="w-full table-fixed text-left"><thead className="bg-[var(--surface)] text-[12px] text-[var(--muted)]"><tr><th className="w-[45%] px-4 py-3 font-normal sm:w-1/2" scope="col">Miner</th><th className="px-3 py-3 font-normal" scope="col">Evaluation day</th><th className="w-[20%] px-4 py-3 text-right font-normal" scope="col">Score</th></tr></thead><tbody>{history.entries.map(({ round, submission }) => {
-      const key = `${round.roundId}:${submission.submissionId}`
-      const miner = competitionSubmissionMiner(submission, round)
-      return <Fragment key={key}><tr className={`relative cursor-pointer border-t border-[var(--line)] transition-colors ${selected === key ? 'bg-white/[0.045]' : 'hover:bg-white/[0.025]'}`}><td className="px-4 py-3"><button type="button" aria-expanded={selected === key} aria-controls={`evaluation-${key}`} onClick={() => setSelected(selected === key ? null : key)} className={evaluationRowButtonClass} title={miner ?? undefined}><span className="block break-words font-mono text-[12px] text-[var(--platinum)]">{miner ? shortHotkey(miner) : 'Defending champion'}</span><span className="mt-1 block text-[12px] text-[var(--muted)]">{submission.isBaseline ? miner ? 'Defending champion · ' : 'Run by organizer · ' : submission.isChampion ? 'Champion · ' : ''}{selected === key ? 'Close evaluation' : 'View evaluation'}</span></button></td><td className="px-3 py-3 text-[12px] text-[var(--muted)]">{formatUtcDate(round.evaluationDate)}</td><td className="px-4 py-3 text-right font-mono text-[12px] text-[var(--platinum)]">{formatCompetitionScore(submission.finalScore)}</td></tr>{selected === key ? <tr id={`evaluation-${key}`}><td colSpan={3} className="border-t border-[var(--line)] bg-[var(--surface)]"><RoundWorkspace key={key} round={round} active={active} initialSubmissionId={submission.submissionId} inspectionOnly /></td></tr> : null}</Fragment>
-    })}</tbody></table></div>
-    ) : <InlineNotice>{history.nextCursor ? 'No matches on this page. Continue to earlier rounds or filter by day.' : 'No published submissions match these filters.'}</InlineNotice>}
-    <Pagination page={page} hasNext={Boolean(history?.nextCursor)} loading={loading} onPrevious={() => setPage((page) => Math.max(0, page - 1))} onNext={() => { if (history?.nextCursor) { setCursors((items) => [...items.slice(0, page + 1), history.nextCursor]); setPage(page + 1) } }} />
+    <HistoryResults
+      key={`${target.day}:${target.hotkey}`}
+      active={active}
+      target={target}
+      onNavigate={(cursors) => setTarget({ ...target, cursors })}
+    />
   </section>
+}
+
+// A new search gets a fresh poller. Within a search, keep the page number,
+// navigation and rows together until a different page actually arrives.
+function HistoryResults({ active, target, onNavigate }: {
+  active: boolean
+  target: HistoryTarget
+  onNavigate: (cursors: string[]) => void
+}) {
+  const [result, setResult] = useState<{ target: HistoryTarget; data: CompetitionHistoryPage } | null>(null)
+  const [failure, setFailure] = useState<{ target: HistoryTarget; message: string } | null>(null)
+  const [selected, setSelected] = useState<string | null>(null)
+  const history = result?.data
+  const cursors = result?.target.cursors ?? []
+  const error = failure?.target === target ? failure.message : null
+  const loading = !error && result?.target !== target
+
+  const refresh = useCallback(async () => {
+    const query = new URLSearchParams({ hotkey: target.hotkey })
+    const cursor = target.cursors.at(-1)
+    if (cursor) query.set('cursor', cursor)
+    if (target.day) query.set('day', target.day)
+    try {
+      const data = normalizeCompetitionHistory(await fetchJson(`/api/research-lab/history?${query}`))
+      if (!data) throw new Error('History data is unavailable.')
+      setResult({ target, data })
+      setFailure(null)
+    } catch (error) {
+      setFailure({ target, message: errorMessage(error, 'History is temporarily unavailable.') })
+    }
+  }, [target])
+  useVisiblePolling(refresh, 300_000, { enabled: active })
+
+  return <>
+    {error && <div role="status" className="mb-3"><InlineNotice>{error} {history && 'Showing the last available history.'} <button type="button" className="underline" onClick={() => onNavigate(target.cursors)}>Retry</button></InlineNotice></div>}
+    {loading && history && <p role="status" className="mb-3 text-xs text-[var(--muted)]">Loading page {target.cursors.length + 1}…</p>}
+    {!history ? (loading ? <SubmissionRowsLoading /> : null) : history.entries.length ? (
+      <div className="overflow-x-auto rounded-lg border border-[var(--line)]">
+        <table className="w-full table-fixed text-left">
+          <thead className="bg-[var(--surface)] text-[12px] text-[var(--muted)]">
+            <tr>
+              <th className="w-[45%] px-4 py-3 font-normal sm:w-1/2" scope="col">Miner</th>
+              <th className="px-3 py-3 font-normal" scope="col">Evaluation day</th>
+              <th className="w-[20%] px-4 py-3 text-right font-normal" scope="col">Score</th>
+            </tr>
+          </thead>
+          <tbody>{history.entries.map(({ round, submission }) => {
+            const key = `${round.roundId}:${submission.submissionId}`
+            const miner = competitionSubmissionMiner(submission, round)
+            const expanded = selected === key
+            const excluded = submission.status === 'provider_blocked' || submission.status === 'evaluation_incomplete'
+            return <Fragment key={key}>
+              <tr className={`relative cursor-pointer border-t border-[var(--line)] transition-colors ${expanded ? 'bg-white/[0.045]' : 'hover:bg-white/[0.025]'}`}>
+                <td className="px-4 py-3">
+                  <button type="button" aria-expanded={expanded} aria-controls={`evaluation-${key}`}
+                    onClick={() => setSelected(expanded ? null : key)} className={evaluationRowButtonClass} title={miner ?? undefined}>
+                    <span className="block break-words font-mono text-[12px] text-[var(--platinum)]">{miner ? shortHotkey(miner) : 'Defending champion'}</span>
+                    <span className="mt-1 block text-[12px] text-[var(--muted)]">
+                      {submission.isBaseline && (miner ? 'Defending champion · ' : 'Run by organizer · ')}
+                      {submission.isChampion && !submission.isBaseline && 'Champion · '}
+                      {excluded && <>{competitionSubmissionStatusLabel(submission, round)} · </>}
+                      {expanded ? 'Close evaluation' : 'View evaluation'}
+                    </span>
+                  </button>
+                </td>
+                <td className="px-3 py-3 text-[12px] text-[var(--muted)]">{formatUtcDate(round.evaluationDate)}</td>
+                <td className="px-4 py-3 text-right font-mono text-[14px] text-[var(--platinum)]">{formatCompetitionScore(submission.finalScore)}</td>
+              </tr>
+              {expanded && <tr id={`evaluation-${key}`}>
+                <td colSpan={3} className="border-t border-[var(--line)] bg-[var(--surface)]">
+                  <RoundWorkspace round={round} active={active} initialSubmissionId={submission.submissionId} inspectionOnly />
+                </td>
+              </tr>}
+            </Fragment>
+          })}</tbody>
+        </table>
+      </div>
+    ) : <InlineNotice>{history.nextCursor ? 'No matches on this page. Continue to earlier rounds or filter by day.' : 'No published submissions match these filters.'}</InlineNotice>}
+    <Pagination
+      page={cursors.length}
+      hasNext={Boolean(history?.nextCursor)}
+      loading={loading}
+      onPrevious={() => { setSelected(null); onNavigate(cursors.slice(0, -1)) }}
+      onNext={() => {
+        if (!history?.nextCursor) return
+        setSelected(null)
+        onNavigate([...cursors, history.nextCursor])
+      }}
+    />
+  </>
 }
 
 function SubmissionTable({ submissions, round, selectedId, onSelect, expandedContent }: { submissions: CompetitionSubmission[]; round: CompetitionRoundSummary; selectedId: string | null; onSelect: (submissionId: string) => void; expandedContent?: ReactNode }) {

@@ -384,10 +384,11 @@ export function normalizeCompetitionHistory(value: unknown): CompetitionHistoryP
   if (!source || !Array.isArray(source.rounds) || !Array.isArray(source.submissions)) return null
   const rounds = new Map(records(source.rounds).map((row) => normalizeRound(row)).filter(isPresent).map((round) => [round.roundId, round]))
   const entries: CompetitionHistoryPage['entries'] = []
-  for (const row of records(source.submissions)) {
-    const round = rounds.get(text(row.round_id))
-    const submission = normalizeCompetitionSubmissions({ submissions: [row] })[0]
-    if (!round || round.status !== 'published' || !submission) return null
+  const submissions = normalizeCompetitionSubmissions(source)
+  if (submissions.length !== source.submissions.length) return null
+  for (const [index, submission] of submissions.entries()) {
+    const round = rounds.get(text(source.submissions[index].round_id))
+    if (!round || round.status !== 'published') return null
     entries.push({ round, submission })
   }
   const nextCursor = source.next_cursor === null ? null : text(source.next_cursor)

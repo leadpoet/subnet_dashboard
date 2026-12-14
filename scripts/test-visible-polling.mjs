@@ -108,7 +108,7 @@ try {
   assert.match(shell, /<TabsContent value="research-lab" keepMounted[^>]*>\s*<ErrorBoundary label="Collection">\s*<CollectionLab active=/)
   assert.doesNotMatch(shell, /offsetWidth|offsetLeft|ResizeObserver|dataset\.input/)
   assert.doesNotMatch(shell, /Fulfillment|\/api\/dashboard/)
-  assert.match(lab, /useVisiblePolling\(fetchData, 60_000, \{ enabled: active \}\)/)
+  assert.match(lab, /useVisiblePolling\(fetchData, 60_000, \{ enabled: active && !historyOpen \}\)/)
   assert.doesNotMatch(lab, /setInterval\([^\n]*fetchData/)
   console.log('visible-polling: visibility pause, immediate resume, request coalescing, cleanup, and collection shell passed')
 } finally {
