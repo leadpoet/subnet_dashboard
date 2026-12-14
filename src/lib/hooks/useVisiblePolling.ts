@@ -2,69 +2,61 @@
 
 import { useEffect, useRef } from 'react'
 
-/** Poll a visible panel without overlapping requests or discarding its state. */
+/** Coalesce refreshes of the same target. A new page can start immediately. */
 export function useVisiblePolling(
-  poll: () => Promise<void>,
+  poll: (signal: AbortSignal) => Promise<void>,
   intervalMs: number,
-  { enabled = true, immediate = true }: { enabled?: boolean; immediate?: boolean } = {},
+  { enabled = true }: { enabled?: boolean } = {},
 ) {
   // Survives effect cleanup when a kept-mounted panel is briefly deactivated.
-  const inFlight = useRef<Promise<void> | null>(null)
+  const inFlight = useRef<{ poll: typeof poll; request: Promise<void> } | null>(null)
 
   useEffect(() => {
     if (!enabled) return
 
-    let disposed = false
+    const controller = new AbortController()
+    const { signal } = controller
     let timer: number | undefined
     let waitingForFlight = false
-    const visible = () => document.visibilityState === 'visible'
-    const clearTimer = () => {
-      if (timer !== undefined) window.clearTimeout(timer)
-      timer = undefined
-    }
+    const visible = () => !signal.aborted && document.visibilityState === 'visible'
 
     const refresh = async () => {
-      clearTimer()
-      if (disposed || !visible()) return
+      window.clearTimeout(timer)
+      if (!visible()) return
 
-      if (inFlight.current) {
+      if (inFlight.current?.poll === poll) {
         // A request started before hiding can finish normally. Coalesce rapid
         // visibility changes into one fresh read after that request completes.
         if (waitingForFlight) return
         waitingForFlight = true
-        await inFlight.current
+        await inFlight.current.request
         waitingForFlight = false
-        if (!disposed && visible()) void refresh()
+        if (visible()) void refresh()
         return
       }
 
-      const current = Promise.resolve()
+      const request = Promise.resolve()
         .then(() => {
-          if (!disposed && visible()) return poll()
+          if (visible()) return poll(signal)
         })
         // Callers own their error UI. A rejected refresh must remain retryable.
         .catch(() => {})
-      inFlight.current = current
-      await current
-      if (inFlight.current === current) inFlight.current = null
+      inFlight.current = { poll, request }
+      await request
+      if (inFlight.current?.request === request) inFlight.current = null
 
-      if (!disposed && visible()) {
+      if (visible()) {
         timer = window.setTimeout(() => void refresh(), intervalMs)
       }
     }
 
-    const onVisibilityChange = () => {
-      clearTimer()
-      if (visible()) void refresh()
-    }
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    if (immediate) void refresh()
-    else if (visible()) timer = window.setTimeout(() => void refresh(), intervalMs)
+    document.addEventListener('visibilitychange', refresh)
+    void refresh()
 
     return () => {
-      disposed = true
-      clearTimer()
-      document.removeEventListener('visibilitychange', onVisibilityChange)
+      controller.abort()
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', refresh)
     }
-  }, [enabled, immediate, intervalMs, poll])
+  }, [enabled, intervalMs, poll])
 }

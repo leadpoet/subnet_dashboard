@@ -28,18 +28,19 @@ export function MinerContributions({ active }: { active: boolean }) {
   // A retry has a new target even if its cursor is the same. Automatic polls reuse it.
   const loading = pages !== target && !failed
   const payout = page?.latest_payout
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (signal: AbortSignal) => {
     try {
       const after = target.at(-1)
       const url = '/api/collection/miners' + (after ? '?after=' + encodeURIComponent(after) : '')
-      const response = await fetch(url, { cache: 'no-store' })
+      const response = await fetch(url, { signal, cache: 'no-store' })
       if (!response.ok) throw new Error('Unavailable')
       const data: unknown = await response.json()
+      if (signal.aborted) return
       if (!isMinerPage(data)) throw new Error('Invalid contributions')
       setResult({ cursors: target, page: data })
       setFailedTarget(null)
     } catch {
-      setFailedTarget(target)
+      if (!signal.aborted) setFailedTarget(target)
     }
   }, [target])
   useVisiblePolling(refresh, 60_000, { enabled: active })

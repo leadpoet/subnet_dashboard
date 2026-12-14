@@ -795,18 +795,20 @@ function HistoryResults({ active, target, onNavigate }: {
   const error = failure?.target === target ? failure.message : null
   const loading = !error && result?.target !== target
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (signal: AbortSignal) => {
     const query = new URLSearchParams({ hotkey: target.hotkey })
     const cursor = target.cursors.at(-1)
     if (cursor) query.set('cursor', cursor)
     if (target.day) query.set('day', target.day)
     try {
-      const data = normalizeCompetitionHistory(await fetchJson(`/api/research-lab/history?${query}`))
+      const response = await fetchJson(`/api/research-lab/history?${query}`, signal)
+      if (signal.aborted) return
+      const data = normalizeCompetitionHistory(response)
       if (!data) throw new Error('History data is unavailable.')
       setResult({ target, data })
       setFailure(null)
     } catch (error) {
-      setFailure({ target, message: errorMessage(error, 'History is temporarily unavailable.') })
+      if (!signal.aborted) setFailure({ target, message: errorMessage(error, 'History is temporarily unavailable.') })
     }
   }, [target])
   useVisiblePolling(refresh, 300_000, { enabled: active })
@@ -1045,7 +1047,11 @@ function fetchRoundSubmissions(roundId: string) {
   return request
 }
 
-async function fetchJson(url: string): Promise<unknown> { const response = await fetch(url, { cache: 'no-store', headers: { Accept: 'application/json' } }); if (!response.ok) throw new Error(`Request failed (${response.status})`); return response.json() }
+async function fetchJson(url: string, signal?: AbortSignal): Promise<unknown> {
+  const response = await fetch(url, { signal, cache: 'no-store', headers: { Accept: 'application/json' } })
+  if (!response.ok) throw new Error(`Request failed (${response.status})`)
+  return response.json()
+}
 async function fetchReleasedJson(url: string, signal?: AbortSignal): Promise<{ state: 'available'; body: unknown } | { state: 'gated'; body: null }> {
   const response = await fetch(url, { signal, cache: 'no-store', headers: { Accept: 'application/json' } })
   if (response.status === 403) return { state: 'gated', body: null }
