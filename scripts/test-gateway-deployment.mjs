@@ -119,6 +119,21 @@ try {
   assert.equal(new URL(requestedUrl).pathname, '/attestation/deploy-readiness')
   assert.equal(fetched.commitSha, 'c2d33853')
 
+  for (const name of ['TimeoutError', 'AbortError']) {
+    const timeout = await fetchGatewayDeployment({
+      gatewayUrl: 'https://gateway.example',
+      fetchImpl: async () => { throw new DOMException('timed out', name) },
+    })
+    assert.equal(timeout.sourceAvailable, false)
+    assert.equal(timeout.unavailableReason, 'Production gateway commit check timed out.')
+  }
+
+  const unreachable = await fetchGatewayDeployment({
+    gatewayUrl: 'https://gateway.example',
+    fetchImpl: async () => { throw new TypeError('fetch failed') },
+  })
+  assert.equal(unreachable.unavailableReason, 'Production gateway commit could not be reached.')
+
   const unavailable = parseGatewayDeployment({ gateway: { commit: 'unknown' } })
   assert.equal(unavailable.sourceAvailable, false)
   assert.match(unavailable.unavailableReason, /did not report/)

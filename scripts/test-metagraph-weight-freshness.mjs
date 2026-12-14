@@ -5,7 +5,7 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { delimiter, join, resolve } from 'node:path'
 
 // Keep compiled output below the repository so Node resolves project dependencies.
-const outDir = await mkdtemp(join(resolve('.'), '.metagraph-weight-freshness-'))
+const outDir = await mkdtemp(join(resolve('node_modules'), '.metagraph-weight-freshness-'))
 const originalFetch = globalThis.fetch
 const originalPythonPath = process.env.PYTHON_PATH
 

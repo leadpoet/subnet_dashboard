@@ -5,7 +5,6 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
-  Check,
   ChevronDown,
   Copy,
   RefreshCw,
@@ -218,9 +217,7 @@ function CopyKey({ value, label }: { value: string; label: string }) {
       <span className={message ? 'invisible' : undefined}>{shortHotkey(value, 7, 5)}</span>
       {message
         ? <span className="absolute whitespace-nowrap text-[var(--text-primary)]">{message}</span>
-        : outcome === 'copied'
-          ? <Check className="h-3 w-3 text-gold" />
-          : <Copy className="h-3 w-3 opacity-50 group-hover:opacity-100" />}
+        : <Copy className="h-3 w-3 opacity-50 group-hover:opacity-100" />}
     </button>
   )
 }

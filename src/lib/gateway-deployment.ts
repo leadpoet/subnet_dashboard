@@ -71,25 +71,21 @@ export async function fetchGatewayDeployment({
     return unavailableDeployment('Production gateway URL is invalid.')
   }
 
-  const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), timeoutMs)
   try {
     const response = await fetchImpl(url, {
       cache: 'no-store',
       headers: { Accept: 'application/json' },
-      signal: controller.signal,
+      signal: AbortSignal.timeout(timeoutMs),
     })
     if (!response.ok) {
       return unavailableDeployment(`Production gateway returned HTTP ${response.status}.`)
     }
     return parseGatewayDeployment(await response.json())
   } catch (error) {
-    const reason = error instanceof Error && error.name === 'AbortError'
+    const reason = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
       ? 'Production gateway commit check timed out.'
       : 'Production gateway commit could not be reached.'
     return unavailableDeployment(reason)
-  } finally {
-    clearTimeout(timeout)
   }
 }
 
