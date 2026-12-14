@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
-const outDir = await mkdtemp(join(resolve('.'), '.subnet-epoch-state-'))
+const outDir = await mkdtemp(join(resolve('node_modules'), '.subnet-epoch-state-'))
 const originalFetch = globalThis.fetch
 
 function storageUnsigned(input, byteLength) {
