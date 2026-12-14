@@ -4,6 +4,13 @@ import { resolve } from 'node:path'
 import vm from 'node:vm'
 import ts from 'typescript'
 
+// The workflow sets BUILD_TIME at build time only. Exercise the values that
+// Next embeds in the routes, with no release metadata in the runtime environment.
+const revision = 'a'.repeat(40)
+process.env.BUILD_TIME = revision
+const { default: config } = await import('../next.config.mjs')
+delete process.env.BUILD_TIME
+const liveSource = await readFile(resolve('src/app/api/health/live/route.ts'), 'utf8')
 const routeSource = await readFile(resolve('src/app/api/health/ready/route.ts'), 'utf8')
 const proxySource = await readFile(resolve('src/lib/arena-public-proxy.ts'), 'utf8')
 const megabyte = 1024 * 1024
@@ -32,7 +39,7 @@ async function check(overrides = {}) {
       return deadline
     },
     clearTimeout(id) { if (deadline === id) deadline = undefined },
-    process: { env: {}, memoryUsage: () => ({ rss: scenario.rssMb * megabyte }) },
+    process: { env: config.env, uptime: () => 30, memoryUsage: () => ({ rss: scenario.rssMb * megabyte }) },
     // Virtual time avoids a wall-clock wait while exercising the actual route
     // and proxy, including the signal's deadline and cancellation behavior.
     AbortSignal: { timeout(timeoutMs) {
@@ -65,6 +72,11 @@ async function check(overrides = {}) {
     })
     return module.exports
   }
+  if (overrides.checkLive) {
+    const live = load(liveSource, { 'next/server': next })
+    const response = await live.GET()
+    assert.equal((await response.json()).buildVersion, revision, 'liveness identifies the built release')
+  }
   const proxy = load(proxySource, { 'next/server': next })
   const route = load(routeSource, {
     'node:os': { freemem: () => scenario.freeMemoryMb * megabyte },
@@ -92,10 +104,12 @@ async function check(overrides = {}) {
   assert.deepEqual(deadlines, [8_000], 'Readiness must use the existing public request deadline')
   assert.equal(metagraphReads, 1, 'Arena failures must not bypass the metagraph check')
   assert.equal(response.headers.get('Cache-Control'), 'no-store')
-  return { status: response.status, body: await response.json() }
+  const body = await response.json()
+  assert.equal(body.buildVersion, revision, 'readiness identifies the built release')
+  return { status: response.status, body }
 }
 
-const slowSuccess = await check()
+const slowSuccess = await check({ checkLive: true })
 assert.equal(slowSuccess.status, 200, 'A successful 3.5-second user request is ready within its 8-second deadline')
 assert.equal(slowSuccess.body.status, 'ready')
 assert.equal(slowSuccess.body.checks.arena.ok, true)
