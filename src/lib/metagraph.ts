@@ -940,71 +940,43 @@ async function withLiveBlock(data: MetagraphData): Promise<MetagraphData> {
   return { ...data, currentBlock: liveBlock }
 }
 
-// Cached metagraph fetch (handles 1000s of concurrent requests)
+// Only the full metagraph needs a live clock. Keep that requirement out of
+// the shared neuron snapshot so an identity lookup never requests a block.
 export async function fetchMetagraph(): Promise<MetagraphData> {
-  const now = Date.now()
+  return withLiveBlock(await fetchMetagraphSnapshot())
+}
+
+export async function fetchValidatorIdentities() {
+  const { names, hotkeyToUid } = await fetchMetagraphSnapshot()
+  // The archive checks each name against its registration before displaying it.
+  const registered = Object.keys(names).map((hotkey) => [hotkey, hotkeyToUid[hotkey]])
+  return { names, hotkeyToUid: Object.fromEntries(registered) }
+}
+
+async function fetchMetagraphSnapshot(): Promise<MetagraphData> {
   const cached = globalForMetagraph.metagraphCache
-  const cacheAge = cached ? now - cached.timestamp : Number.POSITIVE_INFINITY
-
-  // Return cached if available and fresh (and not an error result)
-  if (
-    cached &&
-    cacheAge < METAGRAPH_TTL &&
-    cached.data.totalNeurons > 0
-  ) {
-    console.log('[Metagraph] Cache HIT')
-    const data = withFreshnessDefaults(cached.data)
-    cached.data = data
-    return withLiveBlock(data)
-  }
-
-  // Once a successful snapshot exists, return it immediately and refresh in
-  // the background. This keeps a slow Python/RPC call off the request path.
-  if (cached && cacheAge < METAGRAPH_STALE_TTL && cached.data.totalNeurons > 0) {
-    if (!inFlightRefresh()) {
-      const refreshPromise = (async () => {
-        try {
-          const data = await fetchMetagraphFromBittensor()
-          if (data.totalNeurons > 0) {
-            return setMetagraphCache(data)
-          }
-          return data
-        } finally {
-          globalForMetagraph.inFlightRequest = null
-        }
-      })()
-      trackInFlight(refreshPromise)
-      void refreshPromise.catch((error) => {
+  const age = cached ? Date.now() - cached.timestamp : Infinity
+  if (cached && cached.data.totalNeurons > 0 && age < METAGRAPH_STALE_TTL) {
+    if (age >= METAGRAPH_TTL && !inFlightRefresh()) {
+      void refreshSnapshot().catch((error) => {
         console.warn('[Metagraph] Background refresh failed; keeping stale snapshot', error)
       })
     }
-    console.log(
-      `[Metagraph] Cache STALE (${Math.round(cacheAge / 1000)}s old) - serving snapshot while refreshing`,
-    )
-    return withLiveBlock(withFreshnessDefaults(cached.data))
+    cached.data = withFreshnessDefaults(cached.data)
+    return cached.data
   }
+  return inFlightRefresh() ?? refreshSnapshot()
+}
 
-  // If a request is already in flight, wait for it (deduplication)
-  const pending = inFlightRefresh()
-  if (pending) {
-    console.log('[Metagraph] Waiting for in-flight request')
-    return pending.then((data) => withLiveBlock(data))
-  }
-
-  // Fetch fresh data with deduplication
-  const fetchPromise = (async () => {
-    try {
-      const data = await fetchMetagraphFromBittensor()
-      // Only cache successful results
-      if (data.totalNeurons > 0) {
-        return setMetagraphCache(data)
-      }
-      return data
-    } finally {
-      globalForMetagraph.inFlightRequest = null
-    }
-  })()
-
-  trackInFlight(fetchPromise)
-  return fetchPromise.then((data) => withLiveBlock(data))
+function refreshSnapshot(): Promise<MetagraphData> {
+  const request = fetchMetagraphFromBittensor()
+    .then((data) => {
+      // A replacement may have started if this request exceeded the timeout.
+      if (globalForMetagraph.inFlightRequest !== request || !data.totalNeurons) return data
+      return setMetagraphCache(data)
+    })
+    .finally(() => {
+      if (globalForMetagraph.inFlightRequest === request) globalForMetagraph.inFlightRequest = null
+    })
+  return trackInFlight(request)
 }

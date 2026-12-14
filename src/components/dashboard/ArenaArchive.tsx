@@ -79,7 +79,7 @@ export function ArenaArchive({
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null)
   const [validatorNames, setValidatorNames] = useState<Record<string, string>>({})
   const refreshValidatorNames = useCallback(async () => {
-    try { setValidatorNames(normalizeValidatorNames(await fetchJson('/api/metagraph'))) }
+    try { setValidatorNames(normalizeValidatorNames(await fetchJson('/api/metagraph/names'))) }
     catch { setValidatorNames({}) }
   }, [])
   useVisiblePolling(refreshValidatorNames, 300_000, { enabled: active })
