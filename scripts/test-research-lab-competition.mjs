@@ -377,6 +377,9 @@ try {
   const code = normalizeCompetitionCode({ submission_id: 'miner-1', files: [{ path: 'agent.py', content: 'print(1)' }], truncated: true })
   assert.deepEqual(code.files[0], { path: 'agent.py', content: 'print(1)', language: null })
   assert.equal(code.truncated, true)
+  assert.equal(normalizeCompetitionCode({ submission_id: 'miner-1', files: [] }).files.length, 0)
+  assert.equal(normalizeCompetitionCode({ submission_id: 'miner-1', files: [...code.files, { path: 'missing.txt' }] }), null,
+    'an invalid file must not look like a complete source release')
 
   const component = await readFile(resolve('src/components/dashboard/ArenaArchive.tsx'), 'utf8')
   const renderedModule = { exports: {} }

@@ -710,6 +710,44 @@ try {
   await act(async () => { renderer.root.findAllByType(CompetitionSelect).find((select) => select.props.label === 'Source file').props.onChange('README.md') })
   assert.match(markup(), /source readme/)
   assert.doesNotMatch(markup(), /recovered source|Released source is temporarily unavailable/)
+  await advance(60_000)
+  assert.match(markup(), /source readme/, 'refreshing a released submission keeps the selected file')
+  assert.equal(sourceAttempts, 2, 'polling does not download source again')
+  const clearFilters = () => sourceButton('Clear filters')
+  assert.equal(clearFilters().props.disabled, true)
+  await act(async () => { renderer.root.findByType('input').props.onChange({ target: { value: '5Competitor' } }) })
+  assert.doesNotMatch(markup(), /source readme/)
+  assert.equal(clearFilters().props.disabled, false)
+  await act(async () => { clearFilters().props.onClick() })
+  assert.match(markup(), /source readme/, 'clearing a filter restores the selected file without a new request')
+  assert.equal(sourceAttempts, 2)
+  respond = publicResponse
+  await advance(60_000)
+  assert.doesNotMatch(markup(), /source readme|recovered source/, 'a new source lock must remove the open preview')
+  assert.equal(sourceButton('Source locked').props.disabled, true)
+  await unmount()
+
+  // Selecting the same ID again must not make an old response current.
+  const heldSource = deferred()
+  let sourceSignal
+  respond = (url, options) => {
+    if (url.endsWith('/submissions')) return Response.json({ round_id: round.round_id, submissions: [{ ...baseline, code: { available: true } }, competitor] })
+    if (url.endsWith('/code')) {
+      sourceSignal = options?.signal
+      return heldSource.promise
+    }
+    return publicResponse(url)
+  }
+  await act(async () => { renderer = TestRenderer.create(React.createElement(RoundWorkspace, { round: normalizedRound, active: true }), rendererOptions) })
+  const selectBaseline = () => renderer.root.findAllByType('button').find((button) => button.props.title === 'baseline').props.onClick()
+  await act(async () => { selectBaseline() })
+  await act(async () => { sourceButton('View source').props.onClick() })
+  await act(async () => { competitorButton().props.onClick() })
+  await act(async () => { selectBaseline() })
+  await act(async () => { heldSource.resolve(Response.json({ submission_id: 'baseline', files: [{ path: 'old.py', content: 'obsolete preview' }] })) })
+  assert.doesNotMatch(markup(), /obsolete preview/)
+  assert.equal(sourceSignal?.aborted, true, 'switching submissions should stop the obsolete download')
+  assert.ok(sourceButton('View source'), 'the next preview still needs an explicit request')
   await unmount()
 
   // A new round still starts fetching immediately and ignores the old request.

@@ -482,15 +482,19 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
   const roundLoading = submissionSnapshot === null && roundError === null
   const [results, setResults] = useState<CompetitionSubmissionResults | null>(null)
   const [resultsState, setResultsState] = useState<ReleaseState>('idle')
-  const [code, setCode] = useState<CompetitionCode | null>(null)
-  const [codeState, setCodeState] = useState<ReleaseState>('idle')
+  const [source, setSource] = useState<CompetitionCode | 'idle' | 'loading' | 'gated' | 'error'>('idle')
   const [selectedFile, setSelectedFile] = useState<string | null>(null)
   const roundRequestRef = useRef(0)
   const benchmarkRequestRef = useRef(0)
   const selectedSubmissionIdRef = useRef(initialSubmissionId)
   const selectSubmission = useCallback((submissionId: string | null) => {
+    if (selectedSubmissionIdRef.current === submissionId) return
     selectedSubmissionIdRef.current = submissionId
     setSelectedSubmissionId(submissionId)
+    setResults(null)
+    setResultsState(submissionId ? 'loading' : 'idle')
+    setSource('idle')
+    setSelectedFile(null)
   }, [])
 
   useEffect(() => {
@@ -552,12 +556,6 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
   const inspectionOpen = expanded && selectedSubmission !== null
   useVisiblePolling(refreshBenchmark, 60_000, { enabled: active && inspectionOpen })
 
-  useEffect(() => {
-    setResults(null); setCode(null); setCodeState('idle'); setSelectedFile(null)
-    if (!selectedSubmissionId) { setResultsState('idle'); return }
-    setResultsState('loading')
-  }, [roundId, selectedSubmissionId])
-
   const reviewExcluded = selectedSubmission ? isCompetitionReviewExcluded(selectedSubmission) : false
 
   // A failed table poll retains its snapshot. Keep the matching result request
@@ -589,20 +587,37 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
     return () => controller.abort()
   }, [inspectionOpen, resultId, roundId, benchmarkIcpCount, submissionSnapshot])
 
+  // Filtering can hide a row without changing its release. Only the full
+  // submission snapshot can tell us that an open preview is no longer public.
+  const releasedId = selectedSubmissionId && submissions.some((row) =>
+    row.submissionId === selectedSubmissionId && row.code.available
+  ) ? selectedSubmissionId : null
+  useEffect(() => {
+    if (!releasedId) {
+      setSource('idle')
+      setSelectedFile(null)
+      return
+    }
+    if (source !== 'loading') return
+    const controller = new AbortController()
+    fetchReleasedJson(`/api/research-lab/submissions/${encodeURIComponent(releasedId)}/code`, controller.signal).then((response) => {
+      if (controller.signal.aborted) return
+      if (response.state === 'gated') {
+        setSource('gated')
+        return
+      }
+      const next = normalizeCompetitionCode(response.body)
+      setSource(next?.submissionId === releasedId ? next : 'error')
+    }).catch(() => {
+      if (!controller.signal.aborted) setSource('error')
+    })
+    return () => controller.abort()
+  }, [releasedId, source])
+
+  const requestCode = () => setSource('loading')
+  const code = typeof source === 'object' && source.submissionId === releasedId ? source : null
+  const codeState = !releasedId ? 'idle' : typeof source === 'string' ? source : 'available'
   const selectedCodeFile = code?.files.find((file) => file.path === selectedFile) ?? code?.files[0] ?? null
-  const requestCode = async () => {
-    if (!selectedSubmission) return
-    const requestedSubmissionId = selectedSubmission.submissionId
-    setCodeState('loading')
-    try {
-      const response = await fetchReleasedJson(`/api/research-lab/submissions/${encodeURIComponent(requestedSubmissionId)}/code`)
-      if (selectedSubmissionIdRef.current !== requestedSubmissionId) return
-      if (response.state !== 'available') { setCodeState(response.state); return }
-      const normalized = normalizeCompetitionCode(response.body)
-      if (normalized?.submissionId !== requestedSubmissionId) { setCodeState('error'); return }
-      setCode(normalized); setSelectedFile(normalized?.files[0]?.path ?? null); setCodeState(normalized ? 'available' : 'error')
-    } catch { if (selectedSubmissionIdRef.current === requestedSubmissionId) setCodeState('error') }
-  }
 
   const selectedMiner = selectedSubmission ? competitionSubmissionMiner(selectedSubmission, round) : null
   const inspection = inspectionOpen ? <div className="p-4 sm:p-6" aria-label="Submission evaluation">
@@ -623,7 +638,12 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
     <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end">
       <label className="min-w-0 flex-1"><span className={filterLabelClass}>Find your miner</span><input ref={searchInputRef} type="search" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0) }} placeholder="Miner hotkey or submission" className={filterClass} /></label>
       <div className="sm:w-48"><span className={filterLabelClass}>Submission status</span><CompetitionSelect label="Submission status" value={statusFilter} onChange={(value) => { setStatusFilter(value); setPage(0) }} options={submissionStatusOptions} /></div>
-      {hasFilters ? <button type="button" onClick={() => { setQuery(''); setStatusFilter('all'); setPage(0); searchInputRef.current?.focus() }} className="h-11 shrink-0 self-end rounded-md px-3 text-[12px] text-[var(--muted)] transition-colors hover:bg-white/5 hover:text-[var(--white)]">Clear filters</button> : null}
+      <button
+        type="button"
+        disabled={!hasFilters}
+        onClick={() => { setQuery(''); setStatusFilter('all'); setPage(0); searchInputRef.current?.focus() }}
+        className="h-11 shrink-0 self-end rounded-md px-3 text-[12px] text-[var(--muted)] transition-colors enabled:hover:bg-white/5 enabled:hover:text-[var(--white)] disabled:opacity-50"
+      >Clear filters</button>
     </div>
     {roundError ? <div className="mb-3"><InlineNotice>{submissionSnapshot === null ? 'Submissions are temporarily unavailable. Retrying automatically.' : `${roundError} Last known submissions are shown below.`}</InlineNotice></div> : null}
     {roundLoading && <SubmissionRowsLoading />}
