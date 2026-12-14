@@ -242,8 +242,10 @@ function RoundBrief({ open, latest, replacementCutoff }: { open: CompetitionRoun
   useEffect(() => {
     if (!latestRoundId) return
     let current = true
-    fetchJson(`/api/research-lab/rounds/${encodeURIComponent(latestRoundId)}/submissions`)
-      .then((response) => { if (current) setLatestSubmissions({ roundId: latestRoundId, submissions: normalizeCompetitionSubmissions(response) }) })
+    fetchRoundSubmissions(latestRoundId)
+      .then((submissions) => {
+        if (current && submissions) setLatestSubmissions({ roundId: latestRoundId, submissions })
+      })
       .catch(() => {})
     return () => { current = false }
   }, [latestRoundId])
@@ -481,7 +483,6 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
   const [code, setCode] = useState<CompetitionCode | null>(null)
   const [codeState, setCodeState] = useState<ReleaseState>('idle')
   const [selectedFile, setSelectedFile] = useState<string | null>(null)
-  const [roundRevision, setRoundRevision] = useState(0)
   const roundRequestRef = useRef(0)
   const benchmarkRequestRef = useRef(0)
   const benchmarkReleasedRef = useRef(false)
@@ -502,10 +503,10 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
   const refreshRound = useCallback(async () => {
     const request = ++roundRequestRef.current
     try {
-      const submissionResponse = await fetchReleasedJson(`/api/research-lab/rounds/${encodeURIComponent(roundId)}/submissions`)
+      const next = await fetchRoundSubmissions(roundId)
       if (request !== roundRequestRef.current) return
-      if (submissionResponse.state === 'available') {
-        setSubmissions(normalizeCompetitionSubmissions(submissionResponse.body))
+      if (next) {
+        setSubmissions(next)
         setRoundError(null)
       } else {
         setRoundError('Latest submission refresh did not return public data.')
@@ -515,7 +516,6 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
       setRoundError(`Latest submission refresh failed: ${errorMessage(requestError, 'request failed')}`)
     }
     setRoundLoading(false)
-    setRoundRevision((current) => current + 1)
   }, [roundId])
 
   useVisiblePolling(refreshRound, 60_000, { enabled: active })
@@ -559,15 +559,17 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
 
   const reviewExcluded = selectedSubmission ? isCompetitionReviewExcluded(selectedSubmission) : false
 
+  // A failed table poll retains its snapshot. Keep the matching result request
+  // alive until a new snapshot arrives or the user closes this evaluation.
   const resultId = selectedSubmission && !reviewExcluded ? selectedSubmission.submissionId : null
   useEffect(() => {
     if (!inspectionOpen || !resultId) return
     const requestedRoundId = roundId
     const requestedSubmissionId = resultId
-    let current = true
+    const controller = new AbortController()
     setResultsState((current) => current === 'available' ? current : 'loading')
-    fetchReleasedJson(`/api/research-lab/rounds/${encodeURIComponent(requestedRoundId)}/results/${encodeURIComponent(requestedSubmissionId)}`).then((response) => {
-      if (!current) return
+    fetchReleasedJson(`/api/research-lab/rounds/${encodeURIComponent(requestedRoundId)}/results/${encodeURIComponent(requestedSubmissionId)}`, controller.signal).then((response) => {
+      if (controller.signal.aborted) return
       if (response.state !== 'available') { setResultsState(response.state); return }
       const normalized = normalizeCompetitionResults(response.body, { roundId, benchmarkIcpCount })
       if (
@@ -578,9 +580,9 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
         setResults(null); setResultsState('error'); return
       }
       setResults(normalized); setResultsState('available')
-    }).catch(() => { if (current) setResultsState('error') })
-    return () => { current = false }
-  }, [inspectionOpen, resultId, roundId, benchmarkIcpCount, roundRevision])
+    }).catch(() => { if (!controller.signal.aborted) setResultsState('error') })
+    return () => controller.abort()
+  }, [inspectionOpen, resultId, roundId, benchmarkIcpCount, submissionSnapshot])
 
   const selectedCodeFile = code?.files.find((file) => file.path === selectedFile) ?? code?.files[0] ?? null
   const requestCode = async () => {
@@ -983,8 +985,30 @@ function formatIcpCount(count: number): string {
   return `${count} ICP${count === 1 ? '' : 's'}`
 }
 
+// The latest result and the selected round can need the same rows at once.
+// Share only the pending read. The next poll must get a fresh snapshot.
+const pendingSubmissions = new Map<string, Promise<CompetitionSubmission[] | null>>()
+
+function fetchRoundSubmissions(roundId: string) {
+  const pending = pendingSubmissions.get(roundId)
+  if (pending) return pending
+
+  const request = fetchReleasedJson(`/api/research-lab/rounds/${encodeURIComponent(roundId)}/submissions`)
+    .then((submissionResponse) => submissionResponse.state === 'available'
+      ? normalizeCompetitionSubmissions(submissionResponse.body)
+      : null)
+    .finally(() => pendingSubmissions.delete(roundId))
+  pendingSubmissions.set(roundId, request)
+  return request
+}
+
 async function fetchJson(url: string): Promise<unknown> { const response = await fetch(url, { cache: 'no-store', headers: { Accept: 'application/json' } }); if (!response.ok) throw new Error(`Request failed (${response.status})`); return response.json() }
-async function fetchReleasedJson(url: string): Promise<{ state: 'available'; body: unknown } | { state: 'gated'; body: null }> { const response = await fetch(url, { cache: 'no-store', headers: { Accept: 'application/json' } }); if (response.status === 403) return { state: 'gated', body: null }; if (!response.ok) throw new Error(`Request failed (${response.status})`); return { state: 'available', body: await response.json() } }
+async function fetchReleasedJson(url: string, signal?: AbortSignal): Promise<{ state: 'available'; body: unknown } | { state: 'gated'; body: null }> {
+  const response = await fetch(url, { signal, cache: 'no-store', headers: { Accept: 'application/json' } })
+  if (response.status === 403) return { state: 'gated', body: null }
+  if (!response.ok) throw new Error(`Request failed (${response.status})`)
+  return { state: 'available', body: await response.json() }
+}
 function championMetricDetail(round: CompetitionRoundSummary, championScore: number | null): string {
   if (round.promotionStatus === 'promoted') return `Promoted to champion · ${formatCompetitionScore(championScore)}`
   if (round.promotionStatus === 'pending') return `Promotion pending · ${formatCompetitionScore(championScore)}`

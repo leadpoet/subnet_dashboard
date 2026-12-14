@@ -49,7 +49,7 @@ function load(path, extra = '') {
   vm.runInNewContext(ts.transpileModule(readFileSync(path, 'utf8') + extra, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText, {
-    module, exports: module.exports, window, document, Error, URLSearchParams, CustomEvent,
+    module, exports: module.exports, window, document, Error, URLSearchParams, CustomEvent, AbortController,
     require: (name) => {
       if (name === 'recharts') chartLoads++
       if (!name.startsWith('@/') && !name.startsWith('.')) return require(name)
@@ -57,7 +57,7 @@ function load(path, extra = '') {
       if (file.endsWith('.json')) return { default: JSON.parse(readFileSync(file, 'utf8')) }
       return load(file + (existsSync(file + '.ts') ? '.ts' : '.tsx'))
     },
-    fetch: async (url) => { calls.push(url); return respond(url) },
+    fetch: async (url, options) => { calls.push(url); return respond(url, options) },
   })
   modules.set(path, module.exports)
   return module.exports
@@ -483,6 +483,23 @@ try {
   const reviewFixture = JSON.parse(readFileSync('scripts/fixtures/competition-nov6-public-review-exclusions.json', 'utf8'))
   const recentRound = (date, status = 'stage1') => ({ ...round, round_id: `arena-${date}`, evaluation_date: date, icp_set_date: date, public_at: `${date}T00:00:00Z`, status })
   const nov6 = recentRound('2026-11-06', 'published')
+  // A defending champion's summary and the table need the same public rows.
+  const heldRound = { ...nov6, baseline: { submission_id: 'baseline', miner_hotkey: '5Baseline', final_score: 55 } }
+  const heldSnapshot = { ...snapshot, latest_round: heldRound, latest_completed_round: heldRound, rounds: [heldRound] }
+  respond = url => {
+    if (url.endsWith('/competition')) return Response.json(heldSnapshot)
+    if (url.endsWith('/submissions')) return Response.json({
+      round_id: heldRound.round_id, submissions: [baseline, { ...competitor, status: 'scored', final_score: 51 }],
+    })
+    return publicResponse(url)
+  }
+  await act(async () => { renderer = TestRenderer.create(React.createElement(ArenaArchive), rendererOptions) })
+  assert.match(markup(), /Best challenger 51/)
+  assert.equal(count('/submissions'), 1, 'the latest result and visible table share one read')
+  await advance(60_000)
+  assert.equal(count('/submissions'), 2, 'the next table poll still refreshes')
+  await unmount()
+
   const nov7 = recentRound('2026-11-07')
   const nov8 = recentRound('2026-11-08')
   const reigning = { ...recentRound('2026-11-05', 'published'), promotion_status: 'promoted', champion: { submission_id: 'current-champion', miner_hotkey: '5CurrentChampion', final_score: 88 }, published_at: '2026-11-05T23:00:00Z' }
@@ -537,6 +554,31 @@ try {
   recentSnapshot = { ...recentSnapshot, latest_round: nov8, rounds: [nov8, nov7, nov6, reigning] }
   await advance(60_000)
   assert.equal(roundSelect().props.value, nov8.round_id, 'without a deliberate choice the default continues to follow the latest round')
+  await unmount()
+
+  // A failed submissions poll keeps the existing snapshot and its in-flight result.
+  const heldResult = deferred()
+  let resultSignal
+  respond = (url, options) => {
+    if (url.endsWith('/results/competitor')) {
+      resultSignal = options?.signal
+      return heldResult.promise
+    }
+    return publicResponse(url)
+  }
+  await act(async () => { renderer = TestRenderer.create(React.createElement(RoundWorkspace, { round: normalizedRound, active: true }), rendererOptions) })
+  const competitorButton = () => renderer.root.findAllByType('button').find(button => button.props.title === 'competitor')
+  await act(async () => { competitorButton().props.onClick() })
+  assert.equal(count('/results/competitor'), 1)
+  respond = url => url.endsWith('/submissions') ? new Response(null, { status: 502 }) : publicResponse(url)
+  await advance(60_000)
+  assert.match(markup(), /Last known submissions/)
+  assert.equal(count('/results/competitor'), 1, 'failed refreshes must not restart a pending result')
+  assert.equal(resultSignal.aborted, false)
+  await act(async () => { competitorButton().props.onClick() })
+  assert.equal(resultSignal.aborted, true, 'collapse should cancel the network request')
+  await act(async () => { heldResult.resolve(publicResponse('/rounds/' + round.round_id + '/results/competitor')) })
+  assert.doesNotMatch(markup(), /Agent evaluation/)
   await unmount()
 
   // Slow benchmarks must not hide ready submissions or block table updates.
