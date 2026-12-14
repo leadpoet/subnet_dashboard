@@ -1,7 +1,7 @@
 import os from 'node:os'
 import { NextResponse } from 'next/server'
 import { fetchPublicArenaJson } from '@/lib/arena-public-proxy'
-import { fetchMetagraph, getMetagraphCacheHealth } from '@/lib/metagraph'
+import { getMetagraphCacheHealth, warmMetagraphSnapshot } from '@/lib/metagraph'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -25,23 +25,26 @@ export async function GET() {
     DEFAULT_MIN_FREE_MEMORY_MB,
   )
 
-  let arenaOk = false
-  let arenaStatus: number | null = null
+  // Deploy probes allow 10s. Give both reads the same 8s window and let a slow
+  // shared snapshot finish for the next probe without cancelling other callers.
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<void>((resolve) => { timer = setTimeout(resolve, 8_000) })
+  const [arena] = await Promise.allSettled([
+    fetchPublicArenaJson('/arena/v1/current'),
+    Promise.race([warmMetagraphSnapshot(), deadline]),
+  ])
+  clearTimeout(timer)
+
+  const arenaStatus = arena.status === 'fulfilled' ? arena.value.status : null
+  const arenaOk = arenaStatus !== null && arenaStatus >= 200 && arenaStatus < 300
   let arenaDetail: string | null = null
-  try {
-    const result = await fetchPublicArenaJson('/arena/v1/current')
-    arenaStatus = result.status
-    arenaOk = result.status >= 200 && result.status < 300
-    if (!arenaOk) arenaDetail = `Arena returned HTTP ${result.status}`
-  } catch (error) {
-    arenaDetail = error instanceof Error ? error.message : 'Arena readiness check failed'
+  if (arena.status === 'rejected') {
+    arenaDetail = arena.reason instanceof Error ? arena.reason.message : 'Arena readiness check failed'
+  } else if (!arenaOk) {
+    arenaDetail = `Arena returned HTTP ${arenaStatus}`
   }
 
-  try {
-    await fetchMetagraph()
-  } catch {
-    // The cache health below supplies the bounded readiness result.
-  }
+  // Only the retained cache's availability and age determine snapshot health.
   const metagraph = getMetagraphCacheHealth()
   const metagraphOk = metagraph.available && (metagraph.ageMs ?? Infinity) <= MAX_CACHE_AGE_MS
   const memoryOk = rssMb <= maxRssMb && freeMemoryMb >= minFreeMemoryMb
