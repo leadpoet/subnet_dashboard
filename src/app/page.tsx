@@ -1,4 +1,4 @@
-import { DashboardClient } from '@/components/dashboard'
+import { DashboardClient } from '@/components/dashboard/DashboardClient'
 
 export default function Dashboard() {
   return <DashboardClient />
