@@ -2,7 +2,7 @@
 
 import { useCallback, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
-import { SALES_AGENT, isCollectionStatus, type CollectionStatus } from '@/lib/collection'
+import { ENROLLMENT_GUIDE, KEY_PRIVACY_NOTICE, SALES_AGENT, isCollectionStatus, type CollectionStatus } from '@/lib/collection'
 import { MinerContributions } from '@/components/dashboard/MinerContributions'
 import { useVisiblePolling } from '@/lib/hooks/useVisiblePolling'
 
@@ -61,7 +61,9 @@ export function CollectionLab({ active = true }: { active?: boolean }) {
             <StatusRow label="Champion rewards" value={status ? (status.champion_rewards_off ? 'Off' : 'On') : pending} />
           </dl>
           <p role="status" className="mt-4 text-xs leading-relaxed text-[var(--muted-2)]">
-            {status ? <>{refreshFailed ? 'Refresh unavailable. Last confirmed ' : 'Updated '}<time dateTime={status.as_of}>{new Date(status.as_of).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' })} UTC</time></> : refreshFailed ? 'Live status is temporarily unavailable.' : 'Checking live status…'}
+            {status?.run_counts_stale
+              ? <>{refreshFailed && 'Refresh unavailable. '}Run counts delayed. Showing the last available counts.</>
+              : status ? <>{refreshFailed ? 'Refresh unavailable. Last confirmed ' : 'Updated '}<time dateTime={status.as_of}>{new Date(status.as_of).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' })} UTC</time></> : refreshFailed ? 'Live status is temporarily unavailable.' : 'Checking live status…'}
           </p>
         </section>
       </div>
@@ -77,6 +79,10 @@ export function CollectionLab({ active = true }: { active?: boolean }) {
             </li>
           ))}
         </ol>
+        <p className="mt-5 text-sm leading-relaxed text-[var(--muted)]">
+          {KEY_PRIVACY_NOTICE}{' '}
+          <a className="underline underline-offset-4 hover:text-[var(--white)]" href={ENROLLMENT_GUIDE}>Read the miner guide</a>
+        </p>
       </section>
       <MinerContributions active={active} />
     </main>

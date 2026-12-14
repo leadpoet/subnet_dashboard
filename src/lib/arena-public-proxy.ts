@@ -5,7 +5,7 @@ const ARENA_GATEWAY_URL = (
   || 'https://gateway.subnet71.com'
 ).replace(/\/+$/, '')
 
-const NO_STORE_HEADERS = { 'Cache-Control': 'no-store, max-age=0, must-revalidate' } as const
+export const NO_STORE_HEADERS = { 'Cache-Control': 'no-store, max-age=0, must-revalidate' } as const
 const PUBLIC_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/
 
 export function publicArenaId(value: string | null | undefined): string | null {

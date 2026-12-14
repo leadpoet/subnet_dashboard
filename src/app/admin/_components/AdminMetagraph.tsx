@@ -13,18 +13,26 @@ import {
   ShieldCheck,
   Wifi,
 } from 'lucide-react'
-import type { MetagraphData } from '@/lib/types'
 import { shortHotkey } from '@/lib/admin-format'
 import { isValidatorRosterMember } from '@/lib/metagraph-validator-roster'
 import type { SubnetEpochSnapshot } from '@/lib/subnet-epoch'
+import { useVisiblePolling } from '@/lib/hooks/useVisiblePolling'
+import { runSingleFlight, type SingleFlightState } from '@/lib/single-flight'
 import { cn } from '@/lib/utils'
+import type { MetagraphData } from '@/lib/types'
+import { AdminWeightsAlerts } from './AdminWeightsAlerts'
+
+type AdminMetagraphPayload = MetagraphData & { cachedAt?: number }
 
 const METAGRAPH_REFRESH_INTERVAL_MS = 30_000
 const EPOCH_LAST_GOOD_MAX_AGE_MS = 5 * 60_000
 const ACTIVE_VALIDATOR_MAX_BLOCKS = 360
 const BLOCK_TIME_SECONDS = 12
+const FORMAT_AMOUNT_0 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })
+const FORMAT_AMOUNT_1 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 1 })
+const FORMAT_AMOUNT_2 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })
+const FORMAT_AMOUNT_5 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 5 })
 
-type MetagraphPayload = MetagraphData & { cachedAt?: number }
 type SubnetEpochPayload = SubnetEpochSnapshot & {
   freshness?: 'live' | 'stale'
   refreshError?: string
@@ -62,7 +70,7 @@ interface ValidatorRow {
   rank: number
 }
 
-function validatorRows(data: MetagraphPayload | null): ValidatorRow[] {
+function validatorRows(data: AdminMetagraphPayload | null): ValidatorRow[] {
   if (!data) return []
 
   return Object.entries(data.hotkeyToUid)
@@ -102,10 +110,10 @@ function numericValue(row: ValidatorRow, key: SortKey): number | string {
 }
 
 function formatAmount(value: number, maximumFractionDigits = 2): string {
-  return new Intl.NumberFormat('en-US', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits,
-  }).format(value)
+  if (maximumFractionDigits === 0) return FORMAT_AMOUNT_0.format(value)
+  if (maximumFractionDigits === 1) return FORMAT_AMOUNT_1.format(value)
+  if (maximumFractionDigits === 5) return FORMAT_AMOUNT_5.format(value)
+  return FORMAT_AMOUNT_2.format(value)
 }
 
 function formatMetric(value: number): string {
@@ -180,23 +188,137 @@ function SummaryCard({
 }
 
 function CopyKey({ value, label }: { value: string; label: string }) {
-  const [copied, setCopied] = useState(false)
+  const [outcome, setOutcome] = useState<'copied' | 'failed' | null>(null)
+  const resetTimer = useRef<number | undefined>(undefined)
+
+  useEffect(() => () => window.clearTimeout(resetTimer.current), [])
+
+  const copy = async () => {
+    let next: 'copied' | 'failed' = 'copied'
+    try {
+      await navigator.clipboard.writeText(value)
+    } catch {
+      next = 'failed'
+    }
+    setOutcome(next)
+    window.clearTimeout(resetTimer.current)
+    resetTimer.current = window.setTimeout(() => setOutcome(null), 1500)
+  }
+
+  const message = outcome === 'copied' ? 'Copied' : outcome === 'failed' ? 'Copy failed' : null
   return (
     <button
       type="button"
-      className="group inline-flex items-center gap-1.5 font-mono text-[11px] transition-colors hover:text-gold"
+      className="group relative inline-flex items-center gap-1.5 font-mono text-[11px] transition-colors hover:text-gold"
       style={{ color: 'var(--text-secondary)' }}
       title={value}
-      aria-label={`Copy ${label}`}
-      onClick={async () => {
-        await navigator.clipboard.writeText(value)
-        setCopied(true)
-        window.setTimeout(() => setCopied(false), 1200)
-      }}
+      aria-label={message ?? `Copy ${label}`}
+      onClick={copy}
     >
-      <span>{shortHotkey(value, 7, 5)}</span>
-      {copied ? <Check className="h-3 w-3 text-gold" /> : <Copy className="h-3 w-3 opacity-50 group-hover:opacity-100" />}
+      <span className={message ? 'invisible' : undefined}>{shortHotkey(value, 7, 5)}</span>
+      {message
+        ? <span className="absolute whitespace-nowrap text-[var(--text-primary)]">{message}</span>
+        : outcome === 'copied'
+          ? <Check className="h-3 w-3 text-gold" />
+          : <Copy className="h-3 w-3 opacity-50 group-hover:opacity-100" />}
     </button>
+  )
+}
+
+function EpochSummary({
+  epochState,
+  epochLoading,
+  epochError,
+  epochRefreshFailedAt,
+  loading,
+  freshnessAvailable,
+  activeValidatorCount,
+  validatorCount,
+  burnRate,
+}: {
+  epochState: SubnetEpochSnapshot | null
+  epochLoading: boolean
+  epochError: string | null
+  epochRefreshFailedAt: number | null
+  loading: boolean
+  freshnessAvailable: boolean
+  activeValidatorCount: number
+  validatorCount: number
+  burnRate: number | undefined
+}) {
+  const [clockNow, setClockNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    const interval = window.setInterval(() => setClockNow(Date.now()), 1000)
+    return () => window.clearInterval(interval)
+  }, [])
+
+  const epochObservedAt = epochState ? Date.parse(epochState.observedAt) : null
+  const epochSnapshotAgeMs = epochObservedAt === null ? null : Math.max(0, clockNow - epochObservedAt)
+  const epochSnapshotExpired = epochSnapshotAgeMs !== null && epochSnapshotAgeMs > EPOCH_LAST_GOOD_MAX_AGE_MS
+  const displayedEpochState = epochSnapshotExpired ? null : epochState
+  const countdownReference = epochRefreshFailedAt ?? clockNow
+  const countdownAgeSeconds = epochObservedAt === null
+    ? 0
+    : Math.max(0, Math.floor((countdownReference - epochObservedAt) / 1000))
+  const nextEpochSeconds = displayedEpochState === null
+    ? null
+    : Math.max(0, (displayedEpochState.blocksRemaining * BLOCK_TIME_SECONDS) - countdownAgeSeconds)
+  const timeRemainingPercent = nextEpochSeconds === null || !displayedEpochState?.tempo
+    ? undefined
+    : (nextEpochSeconds / (displayedEpochState.tempo * BLOCK_TIME_SECONDS)) * 100
+  const epochObservedLabel = epochState
+    ? new Date(epochState.observedAt).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      })
+    : null
+  const epochAgeLabel = epochSnapshotAgeMs === null ? null : formatSnapshotAge(epochSnapshotAgeMs)
+  const epochErrorDetail = epochError?.replace(/[.\s]+$/, '')
+
+  return (
+    <>
+      <div className="grid gap-2 p-3 md:grid-cols-2 xl:grid-cols-5">
+        <SummaryCard
+          label="Epoch Blocks Remaining"
+          value={epochLoading || displayedEpochState === null ? '—' : `${formatAmount(displayedEpochState.blocksRemaining, 0)} remaining`}
+          detail={displayedEpochState ? `${formatAmount(displayedEpochState.blocksElapsed, 0)} elapsed` : undefined}
+          progress={timeRemainingPercent}
+        />
+        <SummaryCard
+          label="Time Until Next Epoch"
+          value={epochLoading || nextEpochSeconds === null ? '—' : formatEpochMinutes(nextEpochSeconds)}
+          progress={timeRemainingPercent}
+        />
+        <SummaryCard
+          label="Official SN71 Epoch"
+          value={epochLoading || displayedEpochState === null ? '—' : formatAmount(displayedEpochState.subnetEpochIndex, 0)}
+          detail={displayedEpochState ? `SubnetEpochIndex · best block ${formatAmount(displayedEpochState.currentBlock, 0)}` : undefined}
+        />
+        <SummaryCard
+          label="Active validators"
+          value={loading || !freshnessAvailable ? '—' : `${formatAmount(activeValidatorCount, 0)}/${formatAmount(validatorCount, 0)}`}
+          detail={`Weight updated < ${ACTIVE_VALIDATOR_MAX_BLOCKS} blocks ago`}
+        />
+        <SummaryCard
+          label="Burn Percentage"
+          value={loading || burnRate === undefined ? '—' : `${formatAmount(burnRate * 100, 1)}%`}
+          detail="UID 0 incentive allocation"
+        />
+      </div>
+
+      {epochError && (
+        <div className="mx-3 mb-3 rounded-lg border border-burgundy-soft bg-burgundy-soft px-3 py-2 text-xs text-burgundy">
+          Live epoch refresh unavailable: {epochErrorDetail}.{' '}
+          {displayedEpochState
+            ? `Showing the last successful snapshot pulled at ${epochObservedLabel} (${epochAgeLabel}); its countdown is paused until live reads recover.`
+            : epochState
+              ? `The last successful snapshot was pulled at ${epochObservedLabel} (${epochAgeLabel}), which exceeds the five-minute display limit.`
+              : 'No successful snapshot is available yet.'}
+        </div>
+      )}
+    </>
   )
 }
 
@@ -230,7 +352,7 @@ function SortButton({
 }
 
 export function AdminMetagraph() {
-  const [data, setData] = useState<MetagraphPayload | null>(null)
+  const [data, setData] = useState<AdminMetagraphPayload | null>(null)
   const [epochState, setEpochState] = useState<SubnetEpochSnapshot | null>(null)
   const [loading, setLoading] = useState(true)
   const [epochLoading, setEpochLoading] = useState(true)
@@ -240,8 +362,8 @@ export function AdminMetagraph() {
   const [epochError, setEpochError] = useState<string | null>(null)
   const [epochRefreshFailedAt, setEpochRefreshFailedAt] = useState<number | null>(null)
   const [lastRefreshAt, setLastRefreshAt] = useState<number | null>(null)
-  const [clockNow, setClockNow] = useState(() => Date.now())
-  const refreshFlight = useRef<Promise<void> | null>(null)
+  const [consecutiveFailures, setConsecutiveFailures] = useState(0)
+  const refreshFlight = useRef<SingleFlightState<void>>({ current: null })
   const [search, setSearch] = useState('')
   const [detailsExpanded, setDetailsExpanded] = useState(false)
   const [sortKey, setSortKey] = useState<SortKey>('stake')
@@ -252,12 +374,15 @@ export function AdminMetagraph() {
     try {
       const response = await fetch(`/api/metagraph?t=${Date.now()}`, { cache: 'no-store' })
       if (!response.ok) throw new Error(`Metagraph API returned ${response.status}`)
-      const payload = await response.json() as MetagraphPayload
+      const payload = await response.json() as AdminMetagraphPayload
       if (payload.error) throw new Error(payload.error)
+      const unavailable = payload.currentBlock === null || payload.tempo === null || payload.subnetEpochIndex === null
+      setConsecutiveFailures((count) => unavailable ? count + 1 : 0)
       setData(payload)
       setError(null)
       return true
     } catch (fetchError) {
+      setConsecutiveFailures((count) => count + 1)
       setError(fetchError instanceof Error ? fetchError.message : 'Failed to refresh the metagraph')
       return false
     } finally {
@@ -286,7 +411,6 @@ export function AdminMetagraph() {
         throw new Error('Subnet epoch API returned an invalid snapshot')
       }
       setEpochState(payload)
-      setClockNow(Date.now())
       if (payload.freshness === 'stale') {
         setEpochError(payload.refreshError || 'Live subnet epoch refresh failed')
         setEpochRefreshFailedAt((failedAt) => failedAt ?? Date.now())
@@ -306,45 +430,24 @@ export function AdminMetagraph() {
     }
   }, [])
 
-  const refreshAll = useCallback(() => {
-    if (refreshFlight.current) return refreshFlight.current
-
-    const refresh = Promise.all([
+  const refreshAll = useCallback(() => runSingleFlight(refreshFlight.current, async () => {
+    const [metagraphFresh, epochFresh] = await Promise.all([
       fetchMetagraph(),
       fetchEpochState(),
-    ]).then(([metagraphFresh, epochFresh]) => {
-      if (metagraphFresh && epochFresh) setLastRefreshAt(Date.now())
-    })
-    refreshFlight.current = refresh
-    const clear = () => {
-      if (refreshFlight.current === refresh) refreshFlight.current = null
-    }
-    void refresh.then(clear, clear)
-    return refresh
-  }, [fetchEpochState, fetchMetagraph])
+    ])
+    if (metagraphFresh && epochFresh) setLastRefreshAt(Date.now())
+  }), [fetchEpochState, fetchMetagraph])
+
+  useVisiblePolling(refreshAll, METAGRAPH_REFRESH_INTERVAL_MS)
 
   useEffect(() => {
-    void refreshAll()
-    const interval = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void refreshAll()
-    }, METAGRAPH_REFRESH_INTERVAL_MS)
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') void refreshAll()
+    const handleAdminRefresh = (event: Event) => {
+      const detail = (event as CustomEvent<{ promises: Promise<unknown>[] }>).detail
+      detail.promises.push(refreshAll())
     }
-    const handleAdminRefresh = () => void refreshAll()
-    document.addEventListener('visibilitychange', handleVisibility)
     window.addEventListener('subnet71-admin-refresh', handleAdminRefresh)
-    return () => {
-      window.clearInterval(interval)
-      document.removeEventListener('visibilitychange', handleVisibility)
-      window.removeEventListener('subnet71-admin-refresh', handleAdminRefresh)
-    }
+    return () => window.removeEventListener('subnet71-admin-refresh', handleAdminRefresh)
   }, [refreshAll])
-
-  useEffect(() => {
-    const interval = window.setInterval(() => setClockNow(Date.now()), 1000)
-    return () => window.clearInterval(interval)
-  }, [])
 
   const rows = useMemo(() => validatorRows(data), [data])
   const visibleRows = useMemo(() => {
@@ -365,29 +468,6 @@ export function AdminMetagraph() {
   const freshnessAvailable = data?.currentBlock !== null && data?.currentBlock !== undefined
   const activeRows = rows.filter((row) => row.updated !== null && row.updated < ACTIVE_VALIDATOR_MAX_BLOCKS)
   const burnRate = rows.find((row) => row.uid === 0)?.incentive
-  const epochObservedAt = epochState ? Date.parse(epochState.observedAt) : null
-  const epochSnapshotAgeMs = epochObservedAt === null ? null : Math.max(0, clockNow - epochObservedAt)
-  const epochSnapshotExpired = epochSnapshotAgeMs !== null && epochSnapshotAgeMs > EPOCH_LAST_GOOD_MAX_AGE_MS
-  const displayedEpochState = epochSnapshotExpired ? null : epochState
-  const countdownReference = epochRefreshFailedAt ?? clockNow
-  const countdownAgeSeconds = epochObservedAt === null
-    ? 0
-    : Math.max(0, Math.floor((countdownReference - epochObservedAt) / 1000))
-  const nextEpochSeconds = displayedEpochState === null
-    ? null
-    : Math.max(0, (displayedEpochState.blocksRemaining * BLOCK_TIME_SECONDS) - countdownAgeSeconds)
-  const timeRemainingPercent = nextEpochSeconds === null || !displayedEpochState?.tempo
-    ? undefined
-    : (nextEpochSeconds / (displayedEpochState.tempo * BLOCK_TIME_SECONDS)) * 100
-  const epochObservedLabel = epochState
-    ? new Date(epochState.observedAt).toLocaleTimeString([], {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-      })
-    : null
-  const epochAgeLabel = epochSnapshotAgeMs === null ? null : formatSnapshotAge(epochSnapshotAgeMs)
-  const epochErrorDetail = epochError?.replace(/[.\s]+$/, '')
 
   const handleSort = (column: SortKey) => {
     if (column === sortKey) {
@@ -399,202 +479,177 @@ export function AdminMetagraph() {
   }
 
   return (
-    <section
-      className="overflow-hidden rounded-xl border"
-      style={{ borderColor: 'var(--surface-border)', background: 'var(--surface)' }}
-    >
-      <div
-        className="flex flex-col gap-3 border-b px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
-        style={{ borderColor: 'var(--surface-border)' }}
+    <>
+      <AdminWeightsAlerts data={data} error={error} consecutiveFailures={consecutiveFailures} />
+      <section
+        className="overflow-hidden rounded-xl border"
+        style={{ borderColor: 'var(--surface-border)', background: 'var(--surface)' }}
       >
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h2 className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
-              Metagraph
-            </h2>
-            <span className="rounded-full border border-white/[0.08] px-2 py-0.5 text-[10px] uppercase tracking-[0.14em]" style={{ color: 'var(--text-secondary)' }}>
-              SN71
-            </span>
+        <div
+          className="flex flex-col gap-3 border-b px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+          style={{ borderColor: 'var(--surface-border)' }}
+        >
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
+                Metagraph
+              </h2>
+              <span className="rounded-full border border-white/[0.08] px-2 py-0.5 text-[10px] uppercase tracking-[0.14em]" style={{ color: 'var(--text-secondary)' }}>
+                SN71
+              </span>
+            </div>
+            <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+              Validator and epoch data refresh together every 30s
+            </p>
           </div>
-          <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
-            Validator and epoch data refresh together every 30s
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div
-            className="inline-flex h-8 items-center gap-2 rounded-lg border px-2.5 text-[10px]"
-            style={{ borderColor: 'var(--surface-border)', background: 'var(--surface)', color: 'var(--text-secondary)' }}
-          >
-            <Wifi className={cn('h-3.5 w-3.5', lastRefreshAt && !error && !epochError ? 'text-gold' : '')} />
-            <span>
-              Data refreshed {lastRefreshAt
-                ? new Date(lastRefreshAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-                : 'syncing…'}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => void refreshAll()}
-            disabled={refreshing || epochRefreshing}
-            className="inline-flex h-8 items-center gap-2 rounded-lg border px-2.5 text-[11px] transition-colors hover:text-gold disabled:opacity-60"
-            style={{ borderColor: 'var(--surface-border)', background: 'var(--surface)', color: 'var(--text-secondary)' }}
-          >
-            <RefreshCw className={cn('h-3.5 w-3.5', refreshing || epochRefreshing ? 'animate-spin' : '')} />
-            Refresh now
-          </button>
-        </div>
-      </div>
-
-      <div className="grid gap-2 p-3 md:grid-cols-2 xl:grid-cols-5">
-        <SummaryCard
-          label="Epoch Blocks Remaining"
-          value={epochLoading || displayedEpochState === null ? '—' : `${formatAmount(displayedEpochState.blocksRemaining, 0)} remaining`}
-          detail={displayedEpochState ? `${formatAmount(displayedEpochState.blocksElapsed, 0)} elapsed` : undefined}
-          progress={timeRemainingPercent}
-        />
-        <SummaryCard
-          label="Time Until Next Epoch"
-          value={epochLoading || nextEpochSeconds === null ? '—' : formatEpochMinutes(nextEpochSeconds)}
-          progress={timeRemainingPercent}
-        />
-        <SummaryCard
-          label="Official SN71 Epoch"
-          value={epochLoading || displayedEpochState === null ? '—' : formatAmount(displayedEpochState.subnetEpochIndex, 0)}
-          detail={displayedEpochState ? `SubnetEpochIndex · best block ${formatAmount(displayedEpochState.currentBlock, 0)}` : undefined}
-        />
-        <SummaryCard
-          label="Active validators"
-          value={loading || !freshnessAvailable ? '—' : `${formatAmount(activeRows.length, 0)}/${formatAmount(rows.length, 0)}`}
-          detail={`Weight updated < ${ACTIVE_VALIDATOR_MAX_BLOCKS} blocks ago`}
-        />
-        <SummaryCard
-          label="Burn Percentage"
-          value={loading || burnRate === undefined ? '—' : `${formatAmount(burnRate * 100, 1)}%`}
-          detail="UID 0 incentive allocation"
-        />
-      </div>
-
-      {epochError && (
-        <div className="mx-3 mb-3 rounded-lg border border-burgundy-soft bg-burgundy-soft px-3 py-2 text-xs text-burgundy">
-          Live epoch refresh unavailable: {epochErrorDetail}.{' '}
-          {displayedEpochState
-            ? `Showing the last successful snapshot pulled at ${epochObservedLabel} (${epochAgeLabel}); its countdown is paused until live reads recover.`
-            : epochState
-              ? `The last successful snapshot was pulled at ${epochObservedLabel} (${epochAgeLabel}), which exceeds the five-minute display limit.`
-              : 'No successful snapshot is available yet.'}
-        </div>
-      )}
-
-      {error && (
-        <div className="mx-3 mb-3 rounded-lg border border-burgundy-soft bg-burgundy-soft px-3 py-2 text-xs text-burgundy">
-          Refresh failed: {error}. Showing the last successful snapshot when available.
-        </div>
-      )}
-
-      <div className="border-t" style={{ borderColor: 'var(--surface-border)' }}>
-        <div className="flex flex-col gap-2 border-b px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between" style={{ borderColor: 'var(--surface-border)' }}>
-          <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-            {visibleRows.length === rows.length ? `${rows.length} validators` : `${visibleRows.length} of ${rows.length} validators`}
-          </div>
-          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
-            {detailsExpanded && (
-              <label className="relative block w-full sm:w-80">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2" style={{ color: 'var(--text-tertiary)' }} />
-                <input
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Search name, UID, key, or axon"
-                  className="h-8 w-full rounded-lg border bg-transparent pl-9 pr-3 text-xs outline-none transition-colors focus:border-gold-strong"
-                  style={{ borderColor: 'var(--surface-border-strong)', color: 'var(--text-primary)' }}
-                />
-              </label>
-            )}
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              className="inline-flex h-8 items-center gap-2 rounded-lg border px-2.5 text-[10px]"
+              style={{ borderColor: 'var(--surface-border)', background: 'var(--surface)', color: 'var(--text-secondary)' }}
+            >
+              <Wifi className={cn('h-3.5 w-3.5', lastRefreshAt && !error && !epochError ? 'text-gold' : '')} />
+              <span>
+                Data refreshed {lastRefreshAt
+                  ? new Date(lastRefreshAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                  : 'syncing…'}
+              </span>
+            </div>
             <button
               type="button"
-              aria-expanded={detailsExpanded}
-              aria-controls="metagraph-validator-details"
-              onClick={() => setDetailsExpanded((expanded) => !expanded)}
-              className="inline-flex h-8 shrink-0 items-center justify-center gap-2 rounded-lg border px-3 text-[11px] font-medium transition-colors hover:text-gold"
-              style={{ borderColor: 'var(--surface-border-strong)', color: 'var(--text-secondary)' }}
+              onClick={() => void refreshAll()}
+              disabled={refreshing || epochRefreshing}
+              className="inline-flex h-8 items-center gap-2 rounded-lg border px-2.5 text-[11px] transition-colors hover:text-gold disabled:opacity-60"
+              style={{ borderColor: 'var(--surface-border)', background: 'var(--surface)', color: 'var(--text-secondary)' }}
             >
-              {detailsExpanded ? 'Hide validator details' : 'Show validator details'}
-              <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', detailsExpanded ? 'rotate-180' : '')} />
+              <RefreshCw className={cn('h-3.5 w-3.5', refreshing || epochRefreshing ? 'animate-spin' : '')} />
+              Refresh now
             </button>
           </div>
         </div>
 
-        {detailsExpanded && <div id="metagraph-validator-details" className="overflow-x-auto">
-          <table className="min-w-[1900px] w-full border-collapse text-left text-xs">
-            <thead style={{ background: 'var(--surface)' }}>
-              <tr className="border-b" style={{ borderColor: 'var(--surface-border)' }}>
-                <th className="px-4 py-3 font-medium" style={{ color: 'var(--text-tertiary)' }}>Pos</th>
-                <th className="px-3 py-3 font-medium" style={{ color: 'var(--text-tertiary)' }}>Type</th>
-                <th className="px-3 py-3 font-medium" style={{ color: 'var(--text-tertiary)' }}><SortButton column="uid" active={sortKey} direction={sortDirection} onSort={handleSort} /></th>
-                <th className="px-3 py-3 font-medium" style={{ color: 'var(--text-tertiary)' }}><SortButton column="name" active={sortKey} direction={sortDirection} onSort={handleSort} /></th>
-                <th className="px-3 py-3 text-right font-medium" style={{ color: 'var(--text-tertiary)' }}><SortButton column="stake" label="Stake weight (α)" active={sortKey} direction={sortDirection} onSort={handleSort} /></th>
-                <th className="px-3 py-3 text-right font-medium" style={{ color: 'var(--text-tertiary)' }}><SortButton column="validatorTrust" active={sortKey} direction={sortDirection} onSort={handleSort} /></th>
-                <th className="px-3 py-3 text-right font-medium" style={{ color: 'var(--text-tertiary)' }}><SortButton column="updated" label="Updated (blocks)" active={sortKey} direction={sortDirection} onSort={handleSort} /></th>
-                <th className="px-3 py-3 text-right font-medium" style={{ color: 'var(--text-tertiary)' }}><SortButton column="trust" active={sortKey} direction={sortDirection} onSort={handleSort} /></th>
-                <th className="px-3 py-3 text-right font-medium" style={{ color: 'var(--text-tertiary)' }}><SortButton column="consensus" active={sortKey} direction={sortDirection} onSort={handleSort} /></th>
-                <th className="px-3 py-3 text-right font-medium" style={{ color: 'var(--text-tertiary)' }}><SortButton column="incentive" active={sortKey} direction={sortDirection} onSort={handleSort} /></th>
-                <th className="px-3 py-3 text-right font-medium" style={{ color: 'var(--text-tertiary)' }}><SortButton column="dividends" active={sortKey} direction={sortDirection} onSort={handleSort} /></th>
-                <th className="px-3 py-3 text-right font-medium" style={{ color: 'var(--text-tertiary)' }}><SortButton column="emission" label="Emission (α/epoch)" active={sortKey} direction={sortDirection} onSort={handleSort} /></th>
-                <th className="px-3 py-3 font-medium" style={{ color: 'var(--text-tertiary)' }}>Axon</th>
-                <th className="px-3 py-3 font-medium" style={{ color: 'var(--text-tertiary)' }}>Hotkey</th>
-                <th className="px-3 py-3 font-medium" style={{ color: 'var(--text-tertiary)' }}>Coldkey</th>
-                <th className="px-3 py-3 text-right font-medium" style={{ color: 'var(--text-tertiary)' }}><SortButton column="rank" active={sortKey} direction={sortDirection} onSort={handleSort} /></th>
-              </tr>
-            </thead>
-            <tbody>
-              {visibleRows.map((row, index) => (
-                <tr key={row.hotkey} className="border-b transition-colors hover-bg-warm" style={{ borderColor: 'var(--surface-border)' }}>
-                  <td className="px-4 py-3.5 font-medium" style={{ color: 'var(--text-secondary)' }}>{index + 1}</td>
-                  <td className="px-3 py-3.5">
-                    <span className="inline-flex items-center gap-1.5" title="Validator">
-                      <ShieldCheck className="h-4 w-4 text-gold" />
-                    </span>
-                  </td>
-                  <td className="px-3 py-3.5 font-mono text-gold">{row.uid}</td>
-                  <td className="max-w-56 px-3 py-3.5">
-                    <div className="truncate font-medium" style={{ color: data?.names[row.hotkey] ? 'var(--text-primary)' : 'var(--text-secondary)' }} title={data?.names[row.hotkey] || row.hotkey}>
-                      {row.name}
-                    </div>
-                  </td>
-                  <td className="px-3 py-3.5 text-right font-medium text-gold-bright">{formatAmount(row.stake, 2)}</td>
-                  <td className="px-3 py-3.5 text-right" style={{ color: 'var(--text-primary)' }}>{formatMetric(row.validatorTrust)}</td>
-                  <td
-                    className={cn('px-3 py-3.5 text-right font-medium', row.updated !== null && row.updated >= ACTIVE_VALIDATOR_MAX_BLOCKS ? 'text-amber-warm' : '')}
-                    style={row.updated !== null && row.updated < ACTIVE_VALIDATOR_MAX_BLOCKS ? { color: 'var(--text-primary)' } : undefined}
-                  >
-                    {row.updated === null ? '—' : formatAmount(row.updated, 0)}
-                  </td>
-                  <td className="px-3 py-3.5 text-right" style={{ color: 'var(--text-primary)' }}>{formatMetric(row.trust)}</td>
-                  <td className="px-3 py-3.5 text-right" style={{ color: 'var(--text-primary)' }}>{formatMetric(row.consensus)}</td>
-                  <td className="px-3 py-3.5 text-right" style={{ color: 'var(--text-primary)' }}>{formatMetric(row.incentive)}</td>
-                  <td className="px-3 py-3.5 text-right" style={{ color: 'var(--text-primary)' }}>{formatMetric(row.dividends)}</td>
-                  <td className="px-3 py-3.5 text-right" style={{ color: 'var(--text-primary)' }}>{formatEmission(row.emission)}</td>
-                  <td className="px-3 py-3.5 font-mono text-[11px]" style={{ color: row.axon ? 'var(--text-primary)' : 'var(--text-tertiary)' }}>{row.axon ?? 'Not serving'}</td>
-                  <td className="px-3 py-3.5"><CopyKey value={row.hotkey} label="hotkey" /></td>
-                  <td className="px-3 py-3.5"><CopyKey value={row.coldkey} label="coldkey" /></td>
-                  <td className="px-3 py-3.5 text-right" style={{ color: 'var(--text-primary)' }}>{formatMetric(row.rank)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <EpochSummary
+          epochState={epochState}
+          epochLoading={epochLoading}
+          epochError={epochError}
+          epochRefreshFailedAt={epochRefreshFailedAt}
+          loading={loading}
+          freshnessAvailable={freshnessAvailable}
+          activeValidatorCount={activeRows.length}
+          validatorCount={rows.length}
+          burnRate={burnRate}
+        />
 
-          {!loading && visibleRows.length === 0 && (
-            <div className="px-6 py-16 text-center text-sm" style={{ color: 'var(--text-secondary)' }}>
-              {rows.length === 0 ? 'No active validators were returned by the latest metagraph.' : 'No validators match this search.'}
+        {error && (
+          <div className="mx-3 mb-3 rounded-lg border border-burgundy-soft bg-burgundy-soft px-3 py-2 text-xs text-burgundy">
+            Refresh failed: {error}. Showing the last successful snapshot when available.
+          </div>
+        )}
+
+        <div className="border-t" style={{ borderColor: 'var(--surface-border)' }}>
+          <div className="flex flex-col gap-2 border-b px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between" style={{ borderColor: 'var(--surface-border)' }}>
+            <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+              {visibleRows.length === rows.length ? `${rows.length} validators` : `${visibleRows.length} of ${rows.length} validators`}
             </div>
-          )}
-          {loading && (
-            <div className="flex items-center justify-center gap-2 px-6 py-16 text-sm" style={{ color: 'var(--text-secondary)' }}>
-              <RefreshCw className="h-4 w-4 animate-spin" />
-              Reading the latest metagraph…
+            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+              {detailsExpanded && (
+                <label className="relative block w-full sm:w-80">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2" style={{ color: 'var(--text-tertiary)' }} />
+                  <input
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder="Search name, UID, key, or axon"
+                    className="h-8 w-full rounded-lg border bg-transparent pl-9 pr-3 text-xs outline-none transition-colors focus:border-gold-strong"
+                    style={{ borderColor: 'var(--surface-border-strong)', color: 'var(--text-primary)' }}
+                  />
+                </label>
+              )}
+              <button
+                type="button"
+                aria-expanded={detailsExpanded}
+                aria-controls="metagraph-validator-details"
+                onClick={() => setDetailsExpanded((expanded) => !expanded)}
+                className="inline-flex h-8 shrink-0 items-center justify-center gap-2 rounded-lg border px-3 text-[11px] font-medium transition-colors hover:text-gold"
+                style={{ borderColor: 'var(--surface-border-strong)', color: 'var(--text-secondary)' }}
+              >
+                {detailsExpanded ? 'Hide validator details' : 'Show validator details'}
+                <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', detailsExpanded ? 'rotate-180' : '')} />
+              </button>
             </div>
-          )}
-        </div>}
-      </div>
-    </section>
+          </div>
+
+          {detailsExpanded && <div id="metagraph-validator-details" className="overflow-x-auto">
+            <table className="min-w-[1900px] w-full border-collapse text-left text-xs">
+              <thead style={{ background: 'var(--surface)' }}>
+                <tr className="border-b" style={{ borderColor: 'var(--surface-border)' }}>
+                  <th className="px-4 py-3 font-medium" style={{ color: 'var(--text-tertiary)' }}>Pos</th>
+                  <th className="px-3 py-3 font-medium" style={{ color: 'var(--text-tertiary)' }}>Type</th>
+                  <th className="px-3 py-3 font-medium" style={{ color: 'var(--text-tertiary)' }}><SortButton column="uid" active={sortKey} direction={sortDirection} onSort={handleSort} /></th>
+                  <th className="px-3 py-3 font-medium" style={{ color: 'var(--text-tertiary)' }}><SortButton column="name" active={sortKey} direction={sortDirection} onSort={handleSort} /></th>
+                  <th className="px-3 py-3 text-right font-medium" style={{ color: 'var(--text-tertiary)' }}><SortButton column="stake" label="Stake weight (α)" active={sortKey} direction={sortDirection} onSort={handleSort} /></th>
+                  <th className="px-3 py-3 text-right font-medium" style={{ color: 'var(--text-tertiary)' }}><SortButton column="validatorTrust" active={sortKey} direction={sortDirection} onSort={handleSort} /></th>
+                  <th className="px-3 py-3 text-right font-medium" style={{ color: 'var(--text-tertiary)' }}><SortButton column="updated" label="Updated (blocks)" active={sortKey} direction={sortDirection} onSort={handleSort} /></th>
+                  <th className="px-3 py-3 text-right font-medium" style={{ color: 'var(--text-tertiary)' }}><SortButton column="trust" active={sortKey} direction={sortDirection} onSort={handleSort} /></th>
+                  <th className="px-3 py-3 text-right font-medium" style={{ color: 'var(--text-tertiary)' }}><SortButton column="consensus" active={sortKey} direction={sortDirection} onSort={handleSort} /></th>
+                  <th className="px-3 py-3 text-right font-medium" style={{ color: 'var(--text-tertiary)' }}><SortButton column="incentive" active={sortKey} direction={sortDirection} onSort={handleSort} /></th>
+                  <th className="px-3 py-3 text-right font-medium" style={{ color: 'var(--text-tertiary)' }}><SortButton column="dividends" active={sortKey} direction={sortDirection} onSort={handleSort} /></th>
+                  <th className="px-3 py-3 text-right font-medium" style={{ color: 'var(--text-tertiary)' }}><SortButton column="emission" label="Emission (α/epoch)" active={sortKey} direction={sortDirection} onSort={handleSort} /></th>
+                  <th className="px-3 py-3 font-medium" style={{ color: 'var(--text-tertiary)' }}>Axon</th>
+                  <th className="px-3 py-3 font-medium" style={{ color: 'var(--text-tertiary)' }}>Hotkey</th>
+                  <th className="px-3 py-3 font-medium" style={{ color: 'var(--text-tertiary)' }}>Coldkey</th>
+                  <th className="px-3 py-3 text-right font-medium" style={{ color: 'var(--text-tertiary)' }}><SortButton column="rank" active={sortKey} direction={sortDirection} onSort={handleSort} /></th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleRows.map((row, index) => (
+                  <tr key={row.hotkey} className="border-b transition-colors hover-bg-warm" style={{ borderColor: 'var(--surface-border)' }}>
+                    <td className="px-4 py-3.5 font-medium" style={{ color: 'var(--text-secondary)' }}>{index + 1}</td>
+                    <td className="px-3 py-3.5">
+                      <span className="inline-flex items-center gap-1.5" title="Validator">
+                        <ShieldCheck className="h-4 w-4 text-gold" />
+                      </span>
+                    </td>
+                    <td className="px-3 py-3.5 font-mono text-gold">{row.uid}</td>
+                    <td className="max-w-56 px-3 py-3.5">
+                      <div className="truncate font-medium" style={{ color: data?.names[row.hotkey] ? 'var(--text-primary)' : 'var(--text-secondary)' }} title={data?.names[row.hotkey] || row.hotkey}>
+                        {row.name}
+                      </div>
+                    </td>
+                    <td className="px-3 py-3.5 text-right font-medium text-gold-bright">{formatAmount(row.stake, 2)}</td>
+                    <td className="px-3 py-3.5 text-right" style={{ color: 'var(--text-primary)' }}>{formatMetric(row.validatorTrust)}</td>
+                    <td
+                      className={cn('px-3 py-3.5 text-right font-medium', row.updated !== null && row.updated >= ACTIVE_VALIDATOR_MAX_BLOCKS ? 'text-amber-warm' : '')}
+                      style={row.updated !== null && row.updated < ACTIVE_VALIDATOR_MAX_BLOCKS ? { color: 'var(--text-primary)' } : undefined}
+                    >
+                      {row.updated === null ? '—' : formatAmount(row.updated, 0)}
+                    </td>
+                    <td className="px-3 py-3.5 text-right" style={{ color: 'var(--text-primary)' }}>{formatMetric(row.trust)}</td>
+                    <td className="px-3 py-3.5 text-right" style={{ color: 'var(--text-primary)' }}>{formatMetric(row.consensus)}</td>
+                    <td className="px-3 py-3.5 text-right" style={{ color: 'var(--text-primary)' }}>{formatMetric(row.incentive)}</td>
+                    <td className="px-3 py-3.5 text-right" style={{ color: 'var(--text-primary)' }}>{formatMetric(row.dividends)}</td>
+                    <td className="px-3 py-3.5 text-right" style={{ color: 'var(--text-primary)' }}>{formatEmission(row.emission)}</td>
+                    <td className="px-3 py-3.5 font-mono text-[11px]" style={{ color: row.axon ? 'var(--text-primary)' : 'var(--text-tertiary)' }}>{row.axon ?? 'Not serving'}</td>
+                    <td className="px-3 py-3.5"><CopyKey value={row.hotkey} label="hotkey" /></td>
+                    <td className="px-3 py-3.5"><CopyKey value={row.coldkey} label="coldkey" /></td>
+                    <td className="px-3 py-3.5 text-right" style={{ color: 'var(--text-primary)' }}>{formatMetric(row.rank)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            {!loading && visibleRows.length === 0 && (
+              <div className="px-6 py-16 text-center text-sm" style={{ color: 'var(--text-secondary)' }}>
+                {rows.length === 0 ? 'No active validators were returned by the latest metagraph.' : 'No validators match this search.'}
+              </div>
+            )}
+            {loading && (
+              <div className="flex items-center justify-center gap-2 px-6 py-16 text-sm" style={{ color: 'var(--text-secondary)' }}>
+                <RefreshCw className="h-4 w-4 animate-spin" />
+                Reading the latest metagraph…
+              </div>
+            )}
+          </div>}
+        </div>
+      </section>
+    </>
   )
 }

@@ -147,27 +147,6 @@ export interface IncentiveData {
   btIncentivePct: number
 }
 
-export type TimeFilterOption =
-  | 'all'
-  | '1h'
-  | '6h'
-  | '12h'
-  | '24h'
-  | '48h'
-  | '72h'
-  | '7d'
-
-export const TIME_FILTER_HOURS: Record<TimeFilterOption, number> = {
-  all: 0,
-  '1h': 1,
-  '6h': 6,
-  '12h': 12,
-  '24h': 24,
-  '48h': 48,
-  '72h': 72,
-  '7d': 168,
-}
-
 export interface JourneyEvent {
   timestamp: string
   eventType: string

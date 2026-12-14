@@ -488,14 +488,25 @@ class Subtensor:
   assert.match(metagraphUiSource, /label="Burn Percentage"/)
   assert.match(metagraphUiSource, /formatAmount\(burnRate \* 100, 1\)/)
   assert.match(metagraphUiSource, /UID 0 incentive allocation/)
+  assert.match(metagraphUiSource, /function EpochSummary\(/)
+  assert.match(metagraphUiSource, /setClockNow\(Date\.now\(\)\)/)
+  assert.doesNotMatch(metagraphUiSource.slice(metagraphUiSource.indexOf('export function AdminMetagraph()')), /setClockNow/)
+  assert.match(metagraphUiSource, /const FORMAT_AMOUNT_0 = new Intl\.NumberFormat/)
+  assert.doesNotMatch(metagraphUiSource, /function formatAmount[\s\S]*new Intl\.NumberFormat/)
+  assert.match(metagraphUiSource, /catch \{\s*next = 'failed'/)
+  assert.match(metagraphUiSource, /Copy failed/)
 
   const metagraphRouteSource = await readFile(resolve('src/app/api/metagraph/route.ts'), 'utf8')
   assert.match(metagraphRouteSource, /private, no-store, max-age=0/)
   assert.doesNotMatch(metagraphRouteSource, /stale-while-revalidate/)
   const weightsAlertsSource = await readFile(resolve('src/app/admin/_components/AdminWeightsAlerts.tsx'), 'utf8')
+  assert.match(metagraphUiSource, /runSingleFlight\(refreshFlight\.current/)
+  assert.match(metagraphUiSource, /useVisiblePolling\(refreshAll, METAGRAPH_REFRESH_INTERVAL_MS\)/)
+  assert.match(metagraphUiSource, /<AdminWeightsAlerts data=\{data\} error=\{error\} consecutiveFailures=\{consecutiveFailures\}/)
+  assert.doesNotMatch(weightsAlertsSource, /fetch\(`\/api\/metagraph/)
   assert.match(weightsAlertsSource, /const CONSECUTIVE_FAILURES_BEFORE_ALERT = 2/)
-  assert.match(weightsAlertsSource, /payload\.subnetEpochIndex === null/)
-  assert.match(weightsAlertsSource, /payload\.tempo === null/)
+  assert.match(weightsAlertsSource, /data\?\.subnetEpochIndex === null/)
+  assert.match(weightsAlertsSource, /data\?\.tempo === null/)
   assert.match(weightsAlertsSource, /const epoch = data\?\.subnetEpochIndex \?\? null/)
   assert.match(weightsAlertsSource, /data\.tempo \+ WEIGHT_SUBMISSION_GRACE_BLOCKS/)
   assert.match(weightsAlertsSource, /row\.blocksSince >= staleBlocks/)
@@ -617,7 +628,7 @@ class Subtensor:
   assert.doesNotMatch(blocksCardSource, /displayedEpochState\.subnetEpochIndex/)
   assert.match(metagraphUiSource, /isValidatorRosterMember\(data, hotkey, uid\)/)
   assert.match(metagraphUiSource, /const activeRows = rows\.filter\(\(row\) => row\.updated !== null && row\.updated < ACTIVE_VALIDATOR_MAX_BLOCKS\)/)
-  assert.match(metagraphUiSource, /formatAmount\(activeRows\.length, 0\)\}\/\$\{formatAmount\(rows\.length, 0\)/)
+  assert.match(metagraphUiSource, /formatAmount\(activeValidatorCount, 0\)\}\/\$\{formatAmount\(validatorCount, 0\)/)
   const tableHead = metagraphUiSource.slice(
     metagraphUiSource.indexOf('<thead'),
     metagraphUiSource.indexOf('</thead>'),
@@ -632,7 +643,13 @@ class Subtensor:
   )
 
   const adminPageSource = await readFile(resolve('src/app/admin/page.tsx'), 'utf8')
-  assert.match(adminPageSource, /<AdminWeightsAlerts \/>/)
+  assert.match(adminPageSource, /<AdminMetagraph \/>/)
+  const refreshButtonSource = await readFile(resolve('src/app/admin/_components/AdminRefreshButton.tsx'), 'utf8')
+  assert.match(refreshButtonSource, /Promise\.allSettled\(promises\)/)
+  assert.match(refreshButtonSource, /subnet71-admin-refresh/)
+  assert.doesNotMatch(refreshButtonSource, /router\.refresh\(\)/)
+  const researchLabSource = await readFile(resolve('src/app/admin/_components/AdminResearchLab.tsx'), 'utf8')
+  assert.match(researchLabSource, /subnet71-admin-refresh/)
   console.log('metagraph-weight-freshness: effective stake, seven-UID roster, owner inclusion, and weight watch wiring passed')
 } finally {
   globalThis.fetch = originalFetch
