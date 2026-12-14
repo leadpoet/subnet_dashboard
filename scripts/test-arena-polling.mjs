@@ -50,6 +50,8 @@ function load(path, extra = '') {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText, {
     module, exports: module.exports, window, document, Error, URLSearchParams, CustomEvent, AbortController,
+    // The renderer passes the form's named fields as a record.
+    FormData: URLSearchParams,
     require: (name) => {
       if (name === 'recharts') chartLoads++
       if (!name.startsWith('@/') && !name.startsWith('.')) return require(name)
@@ -767,9 +769,16 @@ try {
     }], next_cursor: params.get('cursor') ? null : 'next_page' })
   }
   await act(async () => { renderer = TestRenderer.create(React.createElement(CompetitionHistory, { active: true }), rendererOptions) })
-  const search = async (hotkey) => { await act(async () => { renderer.root.findAllByType('input')[0].props.onChange({ target: { value: hotkey } }) }); await act(async () => { renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }) }) }
+  const historyForm = () => renderer.root.findByType('form')
+  const inputs = historyForm().findAllByType('input')
+  assert.deepEqual(inputs.map(input => input.props.name), ['hotkey', 'day'])
+  assert.ok(inputs.every(input => input.props.value === undefined), 'typing should not update React results before submit')
+  const search = async (hotkey, day = '') => {
+    await act(async () => historyForm().props.onSubmit({ preventDefault() {}, currentTarget: { hotkey, day } }))
+  }
   await search('OldMiner')
-  await search('NewMiner')
+  await search('  NewMiner  ', '2026-11-22')
+  assert.ok(calls.some(url => url.endsWith('hotkey=NewMiner&day=2026-11-22')))
   assert.match(markup(), /NewMiner/, 'a slow previous filter must not block a new search')
   await act(async () => { oldHistory.resolve() })
   assert.match(markup(), /NewMiner/)
@@ -781,7 +790,17 @@ try {
   pageFailure = false
   await act(async () => { buttonWith('Retry').props.onClick() })
   assert.equal(renderer.root.findByProps({ 'aria-live': 'polite' }).children.at(-1), '2')
-  assert.ok(calls.some((url) => url.includes('cursor=next_page') && url.includes('hotkey=NewMiner')))
+  assert.ok(calls.some((url) => url.includes('cursor=next_page') && url.includes('hotkey=NewMiner') && url.includes('day=2026-11-22')))
+  let focused = false
+  const form = { querySelector: () => ({ focus() { focused = true } }) }
+  assert.equal(buttonWith('Clear').props.type, 'reset')
+  await act(async () => historyForm().props.onReset({ currentTarget: form }))
+  assert.equal(focused, true)
+  assert.match(markup(), /AllMiners/)
+  assert.equal(calls.at(-1), '/api/research-lab/history?hotkey=')
+  const afterClear = calls.length
+  await act(async () => historyForm().props.onReset({ currentTarget: form }))
+  assert.equal(calls.length, afterClear, 'resetting an unfiltered form does not refetch it')
   await unmount()
 
   let adminStatus = 'stage1'
