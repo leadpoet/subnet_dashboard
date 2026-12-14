@@ -54,7 +54,7 @@ export async function GET() {
     {
       ok,
       status: ok ? 'ready' : 'degraded',
-      buildVersion: process.env.BUILD_TIME ?? null,
+      buildVersion: process.env.DASHBOARD_BUILD_VERSION || null,
       checks: {
         arena: { ok: arenaOk, status: arenaStatus, detail: arenaDetail },
         metagraphCache: {

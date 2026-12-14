@@ -8,7 +8,7 @@ export async function GET() {
     {
       ok: true,
       status: 'live',
-      buildVersion: process.env.BUILD_TIME ?? null,
+      buildVersion: process.env.DASHBOARD_BUILD_VERSION || null,
       uptimeSeconds: Math.round(process.uptime()),
       checkedAt: new Date().toISOString(),
     },
