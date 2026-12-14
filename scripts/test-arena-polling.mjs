@@ -210,7 +210,21 @@ try {
   assert.ok(Math.abs(parseFloat(bars[0].props.style.width) / parseFloat(bars[1].props.style.width)
     - payout.shares[keyA] / payout.shares[keyB]) < 1e-9, 'shares use a common zero-based scale')
   const pageButton = label => renderer.root.findAllByType('button').find(b => cellText(b) === label)
+  const normalFeed = respond
+  const slowFeed = deferred()
+  let feedSignal
+  respond = (url, options) => {
+    if (!url.endsWith('/miners')) return normalFeed(url)
+    feedSignal = options.signal
+    return slowFeed.promise
+  }
+  await advance(60_000)
   await act(async () => { pageButton('Next').props.onClick() })
+  assert.ok(table().includes(keyB), 'Next must not queue behind a background miner refresh')
+  assert.equal(feedSignal?.aborted, true)
+  await act(async () => { slowFeed.resolve(Response.json(feed)) })
+  assert.ok(table().includes(keyB), 'an obsolete page cannot replace the current rows')
+  respond = normalFeed
   assert.ok(table().includes(keyB) && !table().includes(keyA) && table().includes('No funded runs yet'))
   assert.ok(chart().includes('0.03419%'), 'all payout recipients share one graph across roster pages')
   const originalRespond = respond
@@ -870,6 +884,22 @@ try {
   await act(async () => { buttonWith('Retry').props.onClick() })
   assert.equal(renderer.root.findByProps({ 'aria-live': 'polite' }).children.at(-1), '2')
   assert.ok(calls.some((url) => url.includes('cursor=next_page') && url.includes('hotkey=NewMiner') && url.includes('day=2026-11-22')))
+  const normalHistory = respond
+  const slowHistory = deferred()
+  let historySignal
+  respond = (url, options) => {
+    if (!url.includes('cursor=next_page')) return normalHistory(url)
+    historySignal = options.signal
+    return slowHistory.promise
+  }
+  await advance(300_000)
+  await act(async () => { pageButton('Previous').props.onClick() })
+  assert.equal(renderer.root.findByProps({ 'aria-live': 'polite' }).children.at(-1), '1',
+    'Previous must not queue behind a background history refresh')
+  assert.equal(historySignal?.aborted, true)
+  await act(async () => { slowHistory.resolve(new Response(null, { status: 503 })) })
+  assert.doesNotMatch(markup(), /Showing the last available history|Loading page/)
+  respond = normalHistory
   let focused = false
   const form = { querySelector: () => ({ focus() { focused = true } }) }
   assert.equal(buttonWith('Clear').props.type, 'reset')

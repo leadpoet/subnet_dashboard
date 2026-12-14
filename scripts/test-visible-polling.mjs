@@ -28,7 +28,7 @@ const document = {
 const module = { exports: {} }
 vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/hooks/useVisiblePolling.ts', 'utf8'), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-}).outputText, { module, exports: module.exports, require, window: browser, document })
+}).outputText, { module, exports: module.exports, require, window: browser, document, AbortController })
 const { useVisiblePolling } = module.exports
 
 function Panel({ enabled, poll }) {
@@ -97,6 +97,23 @@ try {
   await advance(60_000)
   assert.equal(slowCalls, 2)
   assert.equal(maxSimultaneous, 1)
+
+  const outstanding = deferred()
+  let resumes = 0
+  const resume = async () => {
+    resumes += 1
+    if (resumes === 1) await outstanding.promise
+  }
+  const panel = enabled => React.createElement(Panel, { enabled, poll: resume })
+  await act(async () => { renderer.update(panel(true)) })
+  await act(async () => { renderer.update(panel(false)) })
+  await act(async () => { renderer.update(panel(true)) })
+  await setVisibility('hidden')
+  await setVisibility('visible')
+  assert.equal(resumes, 1, 'a kept-mounted panel must not overlap the same request')
+  await act(async () => { outstanding.resolve() })
+  assert.equal(resumes, 2, 'rapid resumes require one fresh read')
+  assert.equal(timers.size, 1)
 
   await act(async () => { renderer.unmount() })
   assert.equal(listeners.size, 0)
