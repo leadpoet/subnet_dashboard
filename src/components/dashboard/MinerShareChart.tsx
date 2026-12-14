@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { formatShare, type LatestPayout } from '@/lib/collection'
+import { collectionDateFormat, formatShare, type LatestPayout } from '@/lib/collection'
 
 const visibleMiners = 8
 const chartRow = 'grid grid-cols-[6.5rem_minmax(0,1fr)_5.25rem] items-center gap-x-2 sm:grid-cols-[10rem_minmax(0,1fr)_6rem] sm:gap-x-4'
@@ -14,9 +14,7 @@ export function MinerShareChart({ payout }: { payout: Extract<LatestPayout, { st
   const unit = top > 0 ? 10 ** Math.floor(Math.log10(top)) : 1
   const ceiling = top > 0 ? Math.min(100, Math.ceil(top / unit) * unit) : 1
   const rows = expanded ? ranked : ranked.slice(0, visibleMiners)
-  const date = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'UTC', year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).format(Date.parse(payout.closed_at))
+  const date = collectionDateFormat.format(Date.parse(payout.closed_at))
 
   return <figure className="mt-6 rounded-xl border border-[var(--line-2)] bg-[var(--surface)] p-4 sm:p-6">
     <figcaption className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">

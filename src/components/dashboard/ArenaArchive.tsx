@@ -80,8 +80,11 @@ export function ArenaArchive({ active = true }: { active?: boolean } = {}) {
     catch { setValidatorNames({}) }
   }, [])
   useVisiblePolling(refreshValidatorNames, 300_000, { enabled: active })
-  const [rewardSeats, setRewardSeats] = useState<CompetitionRewardSeats | null | undefined>(undefined)
-  const [currentRound, setCurrentRound] = useState<ReturnType<typeof normalizeCompetitionCurrentRound> | null>(null)
+  const [rewardStatus, setRewardStatus] = useState<{
+    current: ReturnType<typeof normalizeCompetitionCurrentRound>
+    seats: CompetitionRewardSeats | null
+  } | null>(null)
+  const [rewardRefreshFailed, setRewardRefreshFailed] = useState(false)
   const refreshRewardSeats = useCallback(async () => {
     try {
       const response = await fetchJson('/api/research-lab/current')
@@ -90,9 +93,11 @@ export function ArenaArchive({ active = true }: { active?: boolean } = {}) {
       if (!current.championRetired && !current.openRoundId && !current.kingHotkey && !seats) {
         throw new Error('Reward status unavailable')
       }
-      setRewardSeats(seats)
-      setCurrentRound(current)
-    } catch { setRewardSeats((current) => current ?? null) }
+      setRewardStatus({ current, seats })
+      setRewardRefreshFailed(false)
+    } catch {
+      setRewardRefreshFailed(true)
+    }
   }, [])
   useVisiblePolling(refreshRewardSeats, 300_000, { enabled: active })
 
@@ -117,21 +122,25 @@ export function ArenaArchive({ active = true }: { active?: boolean } = {}) {
   const roundOptions = competition ? competitionRoundOptions(competition) : []
   const selectedRound = roundOptions.find((round) => round.roundId === selectedRoundId) ?? roundOptions[0] ?? null
   const championRound = competition ? currentChampionRound(competition) : null
+  const currentRound = rewardStatus?.current
   const championRetired = currentRound?.championRetired === true
   return (
     <ValidatorNamesContext.Provider value={validatorNames}><div className="w-full pb-12">
       <CompetitionHeader historyOpen={historyOpen} onHistory={() => setHistoryOpen((open) => !open)} />
+      {rewardRefreshFailed && rewardStatus && (championRetired || (!historyOpen && selectedRound)) && (
+        <p role="status" className="mb-4 text-sm text-[var(--muted)]">Couldn’t refresh. Last known reward status is shown below.</p>
+      )}
       {championRetired && <RewardSeats seats={null} championRetired />}
       {historyOpen ? <CompetitionHistory active={active} /> : !competition ? (
         <Unavailable message="Competition data is temporarily unavailable. This page will retry automatically." />
       ) : selectedRound ? <>
         {currentRound && <ChampionSummary round={championRound} history={competitionChampionHistory(competition)} active={active}
           kingHotkey={currentRound.kingHotkey} championRetired={championRetired} />}
-        {!currentRound && rewardSeats === null && <Unavailable message="Reward status is temporarily unavailable. This page will retry automatically." />}
-        {currentRound && !championRetired && <>
+        {!rewardStatus && rewardRefreshFailed && <Unavailable message="Reward status is temporarily unavailable. This page will retry automatically." />}
+        {rewardStatus && !championRetired && <>
           <RoundBrief open={competition.openRound} latest={competition.latestCompletedRound}
             replacementCutoff={currentRound?.openRoundId === competition.openRound?.roundId ? currentRound?.replacementCutoff ?? null : null} />
-          <RewardSeats seats={rewardSeats} />
+          <RewardSeats seats={rewardStatus.seats} />
         </>}
         <div className="mt-6 max-w-sm">
           <span className={filterLabelClass}>Competition round</span>
@@ -256,7 +265,7 @@ function formatRemaining(milliseconds: number): string {
 // Policy order is largest seat first: that stays the phone and screen-reader order, and desktop centers it.
 const REWARD_SEAT_PODIUM = ['md:order-2 md:border-[var(--line-2)] md:py-6', 'md:order-1 md:mt-4', 'md:order-3 md:mt-4']
 
-function RewardSeats({ seats, championRetired = false }: { seats: CompetitionRewardSeats | null | undefined; championRetired?: boolean }) {
+function RewardSeats({ seats, championRetired = false }: { seats: CompetitionRewardSeats | null; championRetired?: boolean }) {
   if (championRetired) return (
     <section aria-label="Collection rewards" className="mb-6 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4 md:p-6">
       <h2 className="text-[15px] font-medium text-[var(--platinum)]">Collection rewards</h2>
@@ -264,11 +273,11 @@ function RewardSeats({ seats, championRetired = false }: { seats: CompetitionRew
     </section>
   )
   return (
-    <section aria-label="Reward seats" aria-busy={seats === undefined} className="mt-6">
+    <section aria-label="Reward seats" className="mt-6">
       <h2 className="text-[14px] text-[var(--muted)]">Reward seats</h2>
       {seats === null ? <p role="status" className="mt-3 text-[12px] text-[var(--muted)]">Reward seats are temporarily unavailable. This section will retry automatically.</p> : <>
         <ul className="mt-3 grid min-w-0 gap-3 md:grid-cols-3">
-          {seats ? seats.seats.map((seat, index) => <RewardSeatCard key={seat.minimumImprovement} seat={seat} podiumClass={REWARD_SEAT_PODIUM[index]} />) : REWARD_SEAT_PODIUM.map((podiumClass) => <li key={podiumClass} className={`min-h-[132px] shimmer rounded-xl ${podiumClass}`} />)}
+          {seats.seats.map((seat, index) => <RewardSeatCard key={seat.minimumImprovement} seat={seat} podiumClass={REWARD_SEAT_PODIUM[index]} />)}
         </ul>
         <p className="mt-3 text-[12px] leading-relaxed text-[var(--muted-2)]">A new champion takes only the seats its improvement clears, so a larger seat can stay with an earlier winner. {rewardSeatsNote(seats)}</p>
       </>}
@@ -276,9 +285,9 @@ function RewardSeats({ seats, championRetired = false }: { seats: CompetitionRew
   )
 }
 
-function rewardSeatsNote(seats: CompetitionRewardSeats | undefined): string {
-  if (seats?.seats.some((seat) => competitionRewardSeatReductions(seat).length)) return 'A struck-through share is the seat’s full amount. Hover or tap the current share to see each reduction.'
-  return seats?.fundingFactorKnown ? '' : 'Shares are shown before any halving for a champion’s failed provider keys.'
+function rewardSeatsNote(seats: CompetitionRewardSeats): string {
+  if (seats.seats.some((seat) => competitionRewardSeatReductions(seat).length)) return 'A struck-through share is the seat’s full amount. Hover or tap the current share to see each reduction.'
+  return seats.fundingFactorKnown ? '' : 'Shares are shown before any halving for a champion’s failed provider keys.'
 }
 
 function RewardSeatCard({ seat, podiumClass }: { seat: CompetitionRewardSeat; podiumClass: string }) {
@@ -464,7 +473,7 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
   const [statusFilter, setStatusFilter] = useState('all')
   const [page, setPage] = useState(0)
   const [selectedSubmissionId, setSelectedSubmissionId] = useState<string | null>(initialSubmissionId)
-  const [inspectionOpen, setInspectionOpen] = useState(inspectionOnly)
+  const [expanded, setExpanded] = useState(inspectionOnly)
   const [roundLoading, setRoundLoading] = useState(true)
   const [roundError, setRoundError] = useState<string | null>(null)
   const [results, setResults] = useState<CompetitionSubmissionResults | null>(null)
@@ -476,8 +485,7 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
   const roundRequestRef = useRef(0)
   const benchmarkRequestRef = useRef(0)
   const benchmarkReleasedRef = useRef(false)
-  const selectedSubmissionIdRef = useRef<string | null>(null)
-  selectedSubmissionIdRef.current = selectedSubmissionId
+  const selectedSubmissionIdRef = useRef(initialSubmissionId)
   const selectSubmission = useCallback((submissionId: string | null) => {
     selectedSubmissionIdRef.current = submissionId
     setSelectedSubmissionId(submissionId)
@@ -485,7 +493,7 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
 
   useEffect(() => {
     benchmarkReleasedRef.current = false
-    setInspectionOpen(inspectionOnly)
+    setExpanded(inspectionOnly)
     setPage(0)
     setRoundLoading(true); setRoundError(null); setBenchmark(null); setBenchmarkState('loading'); setSubmissions(null); selectSubmission(initialSubmissionId)
     return () => { roundRequestRef.current += 1; benchmarkRequestRef.current += 1 }
@@ -497,12 +505,7 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
       const submissionResponse = await fetchReleasedJson(`/api/research-lab/rounds/${encodeURIComponent(roundId)}/submissions`)
       if (request !== roundRequestRef.current) return
       if (submissionResponse.state === 'available') {
-        const next = normalizeCompetitionSubmissions(submissionResponse.body)
-        setSubmissions(next)
-        const current = selectedSubmissionIdRef.current
-        selectSubmission(inspectionOnly ? initialSubmissionId : current && next.some((submission) => submission.submissionId === current)
-          ? current
-          : next.find((submission) => submission.isBaseline)?.submissionId ?? next.find((submission) => submission.isChampion)?.submissionId ?? next[0]?.submissionId ?? null)
+        setSubmissions(normalizeCompetitionSubmissions(submissionResponse.body))
         setRoundError(null)
       } else {
         setRoundError('Latest submission refresh did not return public data.')
@@ -513,7 +516,7 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
     }
     setRoundLoading(false)
     setRoundRevision((current) => current + 1)
-  }, [roundId, selectSubmission, inspectionOnly, initialSubmissionId])
+  }, [roundId])
 
   useVisiblePolling(refreshRound, 60_000, { enabled: active })
 
@@ -540,6 +543,12 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
     }
   }, [roundId, icpSetDate, publicAt, benchmarkIcpCount])
 
+  const filtered = inspectionOnly ? [] : filterSubmissions(submissions, query, statusFilter, round)
+  const pageCount = Math.max(1, Math.ceil(filtered.length / 15))
+  const currentPage = Math.min(page, pageCount - 1)
+  const visibleSubmissions = inspectionOnly ? submissions : filtered.slice(currentPage * 15, (currentPage + 1) * 15)
+  const selectedSubmission = visibleSubmissions.find((submission) => submission.submissionId === selectedSubmissionId) ?? null
+  const inspectionOpen = expanded && selectedSubmission !== null
   useVisiblePolling(refreshBenchmark, 60_000, { enabled: active && inspectionOpen })
 
   useEffect(() => {
@@ -548,7 +557,6 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
     setResultsState('loading')
   }, [roundId, selectedSubmissionId])
 
-  const selectedSubmission = submissions.find((submission) => submission.submissionId === selectedSubmissionId) ?? null
   const reviewExcluded = selectedSubmission ? isCompetitionReviewExcluded(selectedSubmission) : false
 
   const resultId = selectedSubmission && !reviewExcluded ? selectedSubmission.submissionId : null
@@ -590,25 +598,45 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
   }
 
   const selectedMiner = selectedSubmission ? competitionSubmissionMiner(selectedSubmission, round) : null
-  const filtered = inspectionOnly ? [] : filterSubmissions(submissions, query, statusFilter, round)
-  const pageCount = Math.max(1, Math.ceil(filtered.length / 15))
-  const currentPage = Math.min(page, pageCount - 1)
-  const inspection = selectedSubmission ? <div className="p-4 sm:p-6" aria-label="Submission evaluation">
-    <div className="mb-6 flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><h3 className="text-[14px] text-[var(--white)]">Agent evaluation</h3><p className="mt-1 text-[12px] text-[var(--muted)]">{formatUtcDate(round.evaluationDate)}</p><p className="mt-2 break-all font-mono text-[12px] text-[var(--muted-2)]">Submission · {selectedSubmission.submissionId}</p><p className="mt-1 break-all font-mono text-[12px] text-[var(--muted-2)]">{selectedMiner ? `Miner hotkey · ${selectedMiner}` : 'Run by organizer'}</p></div><button type="button" onClick={() => { setInspectionOpen(false); document.getElementById(`evaluation-toggle-${selectedSubmission.submissionId}`)?.focus() }} className={`${inspectionOnly ? 'hidden' : ''} ${secondaryButtonClass}`}>Close evaluation</button></div>
+  const inspection = inspectionOpen ? <div className="p-4 sm:p-6" aria-label="Submission evaluation">
+    <div className="mb-6 flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><h3 className="text-[14px] text-[var(--white)]">Agent evaluation</h3><p className="mt-1 text-[12px] text-[var(--muted)]">{formatUtcDate(round.evaluationDate)}</p><p className="mt-2 break-all font-mono text-[12px] text-[var(--muted-2)]">Submission · {selectedSubmission.submissionId}</p><p className="mt-1 break-all font-mono text-[12px] text-[var(--muted-2)]">{selectedMiner ? `Miner hotkey · ${selectedMiner}` : 'Run by organizer'}</p></div><button type="button" onClick={() => { setExpanded(false); document.getElementById(`evaluation-toggle-${selectedSubmission.submissionId}`)?.focus() }} className={`${inspectionOnly ? 'hidden' : ''} ${secondaryButtonClass}`}>Close evaluation</button></div>
     <div className="mb-4 text-[12px] text-[var(--muted)]"><SubmissionStatus submission={selectedSubmission} round={round} /></div>
     <EvaluationRunSummary submission={selectedSubmission} />
     <div className="grid min-w-0 grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1.5fr)_minmax(260px,0.5fr)]"><PublishedResults benchmark={benchmark} benchmarkState={benchmarkState} results={results} resultsState={resultsState} round={round} submission={selectedSubmission} /><SourcePanel submission={selectedSubmission} cancelled={round.status === 'cancelled'} code={code} codeState={codeState} selectedFile={selectedCodeFile} onSelectFile={setSelectedFile} onRequest={() => void requestCode()} /></div>
   </div> : null
   if (inspectionOnly) return roundLoading ? <div className="p-5"><SubmissionRowsLoading /></div> : inspection ?? <InlineNotice>{roundError ?? 'Submission details are unavailable.'}</InlineNotice>
+  const hasFilters = query !== '' || statusFilter !== 'all'
+  const countLabel = hasFilters
+    ? (filtered.length === 1 ? 'match' : 'matches')
+    : (filtered.length === 1 ? 'submission' : 'submissions')
   return <section className="pt-6 md:pt-10" aria-label="Current submissions">
     <div className="mb-5 flex items-end justify-between gap-4"><div><h2 className="font-display text-[20px] font-medium tracking-[-0.025em] text-[var(--platinum)]">Submissions</h2><p className="mt-1 text-[12px] text-[var(--muted-2)]">{formatUtcDate(round.evaluationDate)}</p></div><span className="font-mono text-[12px] text-[var(--muted)]">{submissionSnapshot === null ? roundLoading ? 'Loading…' : 'Unavailable' : `${submissions.length} total`}</span></div>
     <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end">
       <label className="min-w-0 flex-1"><span className={filterLabelClass}>Find your miner</span><input ref={searchInputRef} type="search" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0) }} placeholder="Miner hotkey or submission" className={filterClass} /></label>
       <div className="sm:w-48"><span className={filterLabelClass}>Submission status</span><CompetitionSelect label="Submission status" value={statusFilter} onChange={(value) => { setStatusFilter(value); setPage(0) }} options={submissionStatusOptions} /></div>
-      {query || statusFilter !== 'all' ? <button type="button" onClick={() => { setQuery(''); setStatusFilter('all'); setPage(0); searchInputRef.current?.focus() }} className="h-11 shrink-0 self-end rounded-md px-3 text-[12px] text-[var(--muted)] transition-colors hover:bg-white/5 hover:text-[var(--white)]">Clear filters</button> : null}
+      {hasFilters ? <button type="button" onClick={() => { setQuery(''); setStatusFilter('all'); setPage(0); searchInputRef.current?.focus() }} className="h-11 shrink-0 self-end rounded-md px-3 text-[12px] text-[var(--muted)] transition-colors hover:bg-white/5 hover:text-[var(--white)]">Clear filters</button> : null}
     </div>
     {roundError ? <div className="mb-3"><InlineNotice>{submissionSnapshot === null ? 'Submissions are temporarily unavailable. Retrying automatically.' : `${roundError} Last known submissions are shown below.`}</InlineNotice></div> : null}
-    {roundLoading ? <SubmissionRowsLoading /> : submissionSnapshot === null ? null : filtered.length ? <><SubmissionTable submissions={filtered.slice(currentPage * 15, (currentPage + 1) * 15)} round={round} selectedId={inspectionOpen ? selectedSubmissionId : null} expandedContent={inspectionOpen ? inspection : null} onSelect={(id) => { selectSubmission(id); setInspectionOpen(id !== selectedSubmissionId || !inspectionOpen) }} /><Pagination page={currentPage} hasNext={currentPage + 1 < pageCount} onPrevious={() => setPage(currentPage - 1)} onNext={() => setPage(currentPage + 1)} label={`${filtered.length} ${query || statusFilter !== 'all' ? filtered.length === 1 ? 'match' : 'matches' : filtered.length === 1 ? 'submission' : 'submissions'}`} /></> : <InlineNotice>{submissions.length ? 'No miners match these filters.' : 'No submissions are public for this round.'}</InlineNotice>}
+    {roundLoading && <SubmissionRowsLoading />}
+    {!roundLoading && submissionSnapshot && (filtered.length ? <>
+      <SubmissionTable
+        submissions={visibleSubmissions}
+        round={round}
+        selectedId={inspectionOpen ? selectedSubmissionId : null}
+        expandedContent={inspection}
+        onSelect={(id) => {
+          selectSubmission(id)
+          setExpanded(id !== selectedSubmissionId || !inspectionOpen)
+        }}
+      />
+      <Pagination
+        page={currentPage}
+        hasNext={currentPage + 1 < pageCount}
+        onPrevious={() => setPage(currentPage - 1)}
+        onNext={() => setPage(currentPage + 1)}
+        label={`${filtered.length} ${countLabel}`}
+      />
+    </> : <InlineNotice>{submissions.length ? 'No miners match these filters.' : 'No submissions are public for this round.'}</InlineNotice>)}
   </section>
 }
 

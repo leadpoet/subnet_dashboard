@@ -58,6 +58,10 @@ function isLatestPayout(value: unknown): value is LatestPayout {
       && typeof pct === 'number' && Number.isFinite(pct) && pct >= 0 && pct <= 100)
 }
 
+export const collectionDateFormat = new Intl.DateTimeFormat('en-GB', {
+  month: 'short', day: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC',
+})
+
 export function formatShare(percent: number): string {
   if (percent > 0 && percent < 0.000001) return '<0.000001%'
   return percent.toLocaleString('en-US', { maximumSignificantDigits: 4 }) + '%'

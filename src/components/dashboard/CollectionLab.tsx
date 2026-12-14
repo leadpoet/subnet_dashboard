@@ -14,6 +14,46 @@ const steps = [
 ] as const
 
 export function CollectionLab({ active = true }: { active?: boolean }) {
+  return (
+    <main className="pb-16 md:pb-24">
+      <div className="grid items-center gap-9 border-b border-[var(--line)] py-10 md:grid-cols-[minmax(0,1.35fr)_minmax(17rem,0.75fr)] md:gap-14 md:py-16 lg:gap-24">
+        <section aria-labelledby="fund-heading">
+          <h1 id="fund-heading" className="max-w-[12ch] font-display text-[clamp(3rem,6.4vw,5.25rem)] font-medium leading-[0.98] tracking-[-0.065em] text-[var(--white)]">
+            Fund a <span className="whitespace-nowrap">sales agent.</span>
+          </h1>
+          <p className="mt-5 max-w-[51ch] text-base leading-relaxed text-[var(--muted)] md:text-lg">
+            Use your OpenRouter credits to fund sales research. Our agent checks company evidence and records its decisions. Verified work earns subnet emissions.
+          </p>
+          <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-2">
+            <a href={SALES_AGENT} className="inline-flex min-h-11 items-center gap-1.5 text-sm text-[var(--platinum)] hover:underline">View the agent <ArrowUpRight aria-hidden="true" size={14} /></a>
+          </div>
+        </section>
+
+        <CollectionStatusPanel active={active} />
+      </div>
+
+      <section aria-labelledby="how-it-works" className="pt-9 md:pt-12">
+        <h2 id="how-it-works" className="font-display text-2xl font-medium tracking-[-0.04em] text-[var(--white)] md:text-3xl">How it works</h2>
+        <ol className="mt-6 grid gap-y-6 sm:grid-cols-2 sm:gap-x-8 lg:grid-cols-4">
+          {steps.map(([title, detail], i) => (
+            <li key={title} className="border-t border-[var(--line-2)] pt-4">
+              <span aria-hidden="true" className="font-mono text-xs text-[var(--muted-2)]">0{i + 1}</span>
+              <h3 className="mt-2 font-display text-lg font-medium tracking-[-0.025em] text-[var(--platinum)]">{title}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">{detail}</p>
+            </li>
+          ))}
+        </ol>
+        <p className="mt-5 text-sm leading-relaxed text-[var(--muted)]">
+          {KEY_PRIVACY_NOTICE}{' '}
+          <a className="underline underline-offset-4 hover:text-[var(--white)]" href={ENROLLMENT_GUIDE}>Read the miner guide</a>
+        </p>
+      </section>
+      <MinerContributions active={active} />
+    </main>
+  )
+}
+
+function CollectionStatusPanel({ active }: { active: boolean }) {
   const [status, setStatus] = useState<CollectionStatus | null>(null)
   const [refreshFailed, setRefreshFailed] = useState(false)
 
@@ -35,57 +75,23 @@ export function CollectionLab({ active = true }: { active?: boolean }) {
   const activity = status ? (status.running_runs === 0 ? 'Idle' : `${status.running_runs.toLocaleString('en-US')} running`) : pending
 
   return (
-    <main className="pb-16 md:pb-24">
-      <div className="grid items-center gap-9 border-b border-[var(--line)] py-10 md:grid-cols-[minmax(0,1.35fr)_minmax(17rem,0.75fr)] md:gap-14 md:py-16 lg:gap-24">
-        <section aria-labelledby="fund-heading">
-          <h1 id="fund-heading" className="max-w-[12ch] font-display text-[clamp(3rem,6.4vw,5.25rem)] font-medium leading-[0.98] tracking-[-0.065em] text-[var(--white)]">
-            Fund a <span className="whitespace-nowrap">sales agent.</span>
-          </h1>
-          <p className="mt-5 max-w-[51ch] text-base leading-relaxed text-[var(--muted)] md:text-lg">
-            Use your OpenRouter credits to fund sales research. Our agent checks company evidence and records its decisions. Verified work earns subnet emissions.
-          </p>
-          <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-2">
-            <a href={SALES_AGENT} className="inline-flex min-h-11 items-center gap-1.5 text-sm text-[var(--platinum)] hover:underline">View the agent <ArrowUpRight aria-hidden="true" size={14} /></a>
-          </div>
-        </section>
-
-        <section aria-labelledby="collection-status" className="rounded-xl border border-[var(--line-2)] bg-[var(--surface)] px-5 py-5 md:px-7 md:py-6">
-          <h2 id="collection-status" className="text-sm font-medium text-[var(--platinum)]">Collection status</h2>
-          <dl className="mt-5">
-            <div className="mb-5 flex items-baseline gap-3">
-              <dt className="order-2 text-sm text-[var(--muted)]">Verified miner-funded runs</dt>
-              <dd className="font-display text-[3.25rem] font-medium leading-none tracking-[-0.065em] text-[var(--white)]">{status ? status.verified_runs.toLocaleString('en-US') : '—'}</dd>
-            </div>
-            <StatusRow label="Paid enrollment" value={status ? (status.paid_enrollment_open ? 'Open' : 'Closed') : pending} />
-            <StatusRow label="Funded run activity" value={activity} />
-            <StatusRow label="Champion rewards" value={status ? (status.champion_rewards_off ? 'Off' : 'On') : pending} />
-          </dl>
-          <p role="status" className="mt-4 text-xs leading-relaxed text-[var(--muted-2)]">
-            {status?.run_counts_stale
-              ? <>{refreshFailed && 'Refresh unavailable. '}Run counts delayed. Showing the last available counts.</>
-              : status ? <>{refreshFailed ? 'Refresh unavailable. Last confirmed ' : 'Updated '}<time dateTime={status.as_of}>{new Date(status.as_of).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' })} UTC</time></> : refreshFailed ? 'Live status is temporarily unavailable.' : 'Checking live status…'}
-          </p>
-        </section>
-      </div>
-
-      <section aria-labelledby="how-it-works" className="pt-9 md:pt-12">
-        <h2 id="how-it-works" className="font-display text-2xl font-medium tracking-[-0.04em] text-[var(--white)] md:text-3xl">How it works</h2>
-        <ol className="mt-6 grid gap-y-6 sm:grid-cols-2 sm:gap-x-8 lg:grid-cols-4">
-          {steps.map(([title, detail], i) => (
-            <li key={title} className="border-t border-[var(--line-2)] pt-4">
-              <span aria-hidden="true" className="font-mono text-xs text-[var(--muted-2)]">0{i + 1}</span>
-              <h3 className="mt-2 font-display text-lg font-medium tracking-[-0.025em] text-[var(--platinum)]">{title}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">{detail}</p>
-            </li>
-          ))}
-        </ol>
-        <p className="mt-5 text-sm leading-relaxed text-[var(--muted)]">
-          {KEY_PRIVACY_NOTICE}{' '}
-          <a className="underline underline-offset-4 hover:text-[var(--white)]" href={ENROLLMENT_GUIDE}>Read the miner guide</a>
-        </p>
-      </section>
-      <MinerContributions active={active} />
-    </main>
+    <section aria-labelledby="collection-status" className="rounded-xl border border-[var(--line-2)] bg-[var(--surface)] px-5 py-5 md:px-7 md:py-6">
+      <h2 id="collection-status" className="text-sm font-medium text-[var(--platinum)]">Collection status</h2>
+      <dl className="mt-5">
+        <div className="mb-5 flex items-baseline gap-3">
+          <dt className="order-2 text-sm text-[var(--muted)]">Verified miner-funded runs</dt>
+          <dd className="font-display text-[3.25rem] font-medium leading-none tracking-[-0.065em] text-[var(--white)]">{status ? status.verified_runs.toLocaleString('en-US') : '—'}</dd>
+        </div>
+        <StatusRow label="Paid enrollment" value={status ? (status.paid_enrollment_open ? 'Open' : 'Closed') : pending} />
+        <StatusRow label="Funded run activity" value={activity} />
+        <StatusRow label="Champion rewards" value={status ? (status.champion_rewards_off ? 'Off' : 'On') : pending} />
+      </dl>
+      <p role="status" className="mt-4 text-xs leading-relaxed text-[var(--muted-2)]">
+        {status?.run_counts_stale
+          ? <>{refreshFailed && 'Refresh unavailable. '}Run counts delayed. Showing the last available counts.</>
+          : status ? <>{refreshFailed ? 'Refresh unavailable. Last confirmed ' : 'Updated '}<time dateTime={status.as_of}>{new Date(status.as_of).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' })} UTC</time></> : refreshFailed ? 'Live status is temporarily unavailable.' : 'Checking live status…'}
+      </p>
+    </section>
   )
 }
 

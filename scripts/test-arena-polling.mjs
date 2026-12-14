@@ -211,6 +211,27 @@ try {
   await act(async () => { pageButton('Retry').props.onClick() })
   assert.ok(table().includes(keyA))
   assert.equal(pageButton('Retry'), undefined)
+
+  // A background refresh is quiet. An explicit retry of the same page must acknowledge the click.
+  const refresh = deferred()
+  respond = url => url.endsWith('/miners') ? refresh.promise : Response.json({ ...collection, running_runs: 3 })
+  const rows = renderer.root.findByType('tbody').props.children
+  await advance(60_000)
+  assert.match(markup(), /"3 running"/)
+  assert.ok(renderer.root.findByType('tbody').props.children === rows, 'status refresh should leave miner rows alone')
+  assert.equal(renderer.root.findByType('table').props['aria-busy'], false)
+  await act(async () => { refresh.resolve(new Response(null, { status: 502 })) })
+  assert.match(markup(), /Refresh unavailable/)
+  const retry = deferred()
+  respond = () => retry.promise
+  await act(async () => { pageButton('Retry').props.onClick() })
+  assert.equal(renderer.root.findByType('table').props['aria-busy'], true, 'same-page retry must be busy')
+  assert.ok(table().includes(keyA) && pageButton('Next').props.disabled)
+  assert.match(cellText(renderer.root), /Loading page 1…/)
+  await act(async () => { retry.resolve(Response.json(feed)) })
+  assert.equal(renderer.root.findByType('table').props['aria-busy'], false)
+  assert.ok(!pageButton('Next').props.disabled && !pageButton('Retry'))
+  respond = originalRespond
   feed = { miners: [{ ...record, payout_status: 'pending', paid_alpha_rao: '9007199254740993' }], next: null, latest_payout: payout }
   await advance(60_000)
   assert.ok(table().includes('0.03419%') && table().includes('Awaiting settlement'))
@@ -257,6 +278,10 @@ try {
   respond = (url) => url.endsWith('/current') ? new Response(null, { status: 503 }) : publicResponse(url)
   await advance(300_000)
   assert.match(markup(), /Champion allocation is 0%/)
+  assert.match(markup(), /Last known reward status/)
+  respond = publicResponse
+  await advance(300_000)
+  assert.doesNotMatch(markup(), /Last known reward status|Champion allocation is 0%/)
   await unmount()
 
   respond = publicResponse
@@ -267,6 +292,18 @@ try {
   assert.equal(calls.length, 1, 'an equivalent summary must not restart polling or re-fetch results')
   await advance(60_000)
   assert.equal(calls.length, 2, 'one interval refreshes only visible submissions')
+  const minerSearch = renderer.root.findByProps({ type: 'search' })
+  await act(async () => { renderer.root.findAllByType('button').find(button => button.props.title === 'competitor').props.onClick() })
+  assert.equal(count('/results/competitor'), 1)
+  await act(async () => { minerSearch.props.onChange({ target: { value: '5Baseline' } }) })
+  assert.doesNotMatch(markup(), /Agent evaluation/)
+  await advance(60_000)
+  assert.equal(count('/submissions'), 3)
+  assert.equal(count('/benchmark'), 1, 'filtered-out rows must stop benchmark polling')
+  assert.equal(count('/results/competitor'), 1, 'filtered-out rows must stop result polling')
+  await act(async () => { minerSearch.props.onChange({ target: { value: '' } }) })
+  assert.match(markup(), /Agent evaluation/)
+  assert.equal(count('/results/competitor'), 2, 'the restored row refreshes immediately')
   await unmount()
 
   // A wrong-round or malformed public response must not replace a last-good table.
@@ -609,6 +646,11 @@ try {
   assert.equal(renderer.root.findByType(CompetitionSelect).props.value, 'all')
   assert.match(markup(), /miner-0/)
   assert.doesNotMatch(markup(), /miner-31/)
+  await act(async () => { renderer.root.findAllByType('button').find(button => button.props.title === 'miner-0').props.onClick() })
+  await act(async () => { pageButton('Next').props.onClick() })
+  await advance(60_000)
+  assert.equal(count('/results/miner-0'), 1, 'paging away stops detail refreshes')
+  assert.equal(count('/benchmark'), 1)
   await unmount()
 
   // A missing archived submission must never silently select the baseline.
@@ -617,6 +659,7 @@ try {
   assert.match(markup(), /Submission details are unavailable/)
   assert.equal(count('/results/baseline'), 0)
   assert.equal(count('/results/missing-miner'), 0)
+  assert.equal(count('/benchmark'), 0, 'a missing archived row does not need a benchmark')
   await unmount()
 
   // The opened historical evaluation refreshes its own model's run metadata.
