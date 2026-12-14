@@ -320,6 +320,8 @@ try {
   assert.equal(normalizeCompetitionHistory({ ...historyPayload, next_cursor: '../unsafe' }), null)
   assert.equal(normalizeCompetitionHistory({ ...historyPayload, rounds: [{ ...published, status: 'open' }] }), null)
   assert.equal(normalizeCompetitionHistory({ ...historyPayload, rounds: [] }), null)
+  assert.equal(normalizeCompetitionHistory({ ...historyPayload, submissions: [null] }), null, 'an invalid row must not erase the visible history')
+  assert.equal(normalizeCompetitionHistory({ ...historyPayload, submissions: [...historyPayload.submissions, 42] }), null, 'a partial page must not silently drop a row')
   for (const malformed of [
     { validators: null, icps: [], unattributed_icp_count: 0 },
     { validators: [{ hotkey: primaryHotkey, icp_count: 1, reused_icp_count: 2 }], icps: [], unattributed_icp_count: 0 },
@@ -1443,6 +1445,10 @@ try {
   assert.deepEqual(await projectSubmissions(undefined, 200, mismatchedRound, 1, 502), { error: 'Arena returned invalid public data.' }, 'a mismatched submissions payload is rejected for client-side last-good preservation')
   const malformedSubmissions = { ...credentialFixture.submissions, submissions: null }
   assert.deepEqual(await projectSubmissions(undefined, 200, malformedSubmissions, 1, 502), { error: 'Arena returned invalid public data.' }, 'a malformed submissions payload is rejected for client-side last-good preservation')
+  for (const row of [{}, { submission_id: 'missing-miner' }, { miner_hotkey: 'missing-id' }]) {
+    const malformed = { ...credentialFixture.submissions, submissions: [row] }
+    assert.deepEqual(await projectSubmissions(undefined, 200, malformed, 1, 502), { error: 'Arena returned invalid public data.' })
+  }
   const malformedRow = { ...credentialFixture.submissions, submissions: [null] }
   assert.deepEqual(await projectSubmissions(undefined, 200, malformedRow, 1, 502), { error: 'Arena returned invalid public data.' }, 'a malformed submission row is rejected for client-side last-good preservation')
   const liveSubmissions = normalizeCompetitionSubmissions(projected)

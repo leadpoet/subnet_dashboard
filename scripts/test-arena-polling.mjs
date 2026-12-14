@@ -443,6 +443,7 @@ try {
   const roundSelect = () => renderer.root.findAllByType(CompetitionSelect).find((select) => select.props.label === 'Competition round')
   await act(async () => { renderer = TestRenderer.create(React.createElement(ArenaArchive), rendererOptions) })
   assert.ok(roundSelect(), 'a recent-round selector must make older review exclusions reachable')
+  assert.equal(calls.some((url) => url.includes(reigning.round_id)), false, 'a published champion needs no separate submission lookup')
   assert.equal(roundSelect().props.value, nov7.round_id, 'the initial view retains the latest round')
   const renderedText = (node) => node.children.map((child) => typeof child === 'string' ? child : renderedText(child)).join('')
   const championBeforeSelection = renderedText(renderer.root.findByProps({ 'aria-label': 'Current champion' }))
@@ -627,11 +628,33 @@ try {
   competitor.status = 'scoring'
   competitor.evaluation = { state: 'evaluating', validators: [{ hotkey: '5Validator', phase: 'scoring' }] }
 
+  // Recovery can publish a blocked entrant in history without a current submission.
+  const blocked = { round_id: round.round_id, submission_id: 'blocked', miner_hotkey: '5Blocked', status: 'provider_blocked', final_score: null }
+  respond = (url) => url.includes('/history?')
+    ? Response.json({ rounds: [{ ...round, status: 'published' }], submissions: [blocked], next_cursor: null })
+    : publicResponse(url)
+  await act(async () => { renderer = TestRenderer.create(React.createElement(ArenaArchive), rendererOptions) })
+  const buttonWith = (text) => renderer.root.findAllByType('button').find((button) => button.props.children === text)
+  await act(async () => { buttonWith('Browse history').props.onClick() })
+  const competitionReads = count('/competition')
+  await advance(5 * 60_000)
+  assert.equal(count('/competition'), competitionReads, 'history does not poll the hidden competition')
+  assert.match(markup(), /Provider blocked/)
+  await act(async () => { renderer.root.findByProps({ title: '5Blocked' }).props.onClick() })
+  assert.match(markup(), /Provider blocked/)
+  assert.doesNotMatch(markup(), /5Baseline|View source/)
+  assert.equal(calls.some((url) => url.includes('/results/') || url.endsWith('/code')), false)
+  await act(async () => { buttonWith('Back to rounds').props.onClick() })
+  assert.equal(count('/competition'), competitionReads + 1)
+  await unmount()
+
+  let pageFailure = true
   const oldHistory = deferred()
   respond = async (url) => {
     if (!url.includes('/history?')) return publicResponse(url)
     const params = new URLSearchParams(url.split('?')[1])
     if (params.get('hotkey') === 'OldMiner') await oldHistory.promise
+    if (params.get('cursor') && pageFailure) return new Response(null, { status: 503 })
     return Response.json({ rounds: [{ ...round, status: 'published' }], submissions: [{ ...competitor,
       round_id: round.round_id, miner_hotkey: params.get('hotkey') || 'AllMiners', final_score: 0,
     }], next_cursor: params.get('cursor') ? null : 'next_page' })
@@ -640,10 +663,16 @@ try {
   const search = async (hotkey) => { await act(async () => { renderer.root.findAllByType('input')[0].props.onChange({ target: { value: hotkey } }) }); await act(async () => { renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }) }) }
   await search('OldMiner')
   await search('NewMiner')
+  assert.match(markup(), /NewMiner/, 'a slow previous filter must not block a new search')
   await act(async () => { oldHistory.resolve() })
   assert.match(markup(), /NewMiner/)
   assert.doesNotMatch(markup(), /OldMiner/)
   await act(async () => { renderer.root.findAllByType('button').find((button) => button.props.children === 'Next').props.onClick() })
+  assert.equal(renderer.root.findByProps({ 'aria-live': 'polite' }).children.at(-1), '1')
+  assert.match(markup(), /NewMiner/)
+  assert.match(markup(), /Showing the last available history/)
+  pageFailure = false
+  await act(async () => { buttonWith('Retry').props.onClick() })
   assert.equal(renderer.root.findByProps({ 'aria-live': 'polite' }).children.at(-1), '2')
   assert.ok(calls.some((url) => url.includes('cursor=next_page') && url.includes('hotkey=NewMiner')))
   await unmount()
