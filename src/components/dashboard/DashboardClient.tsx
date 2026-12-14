@@ -1,42 +1,32 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useState } from 'react'
+import * as Tabs from '@radix-ui/react-tabs'
 import Link from 'next/link'
 import { FAQ } from './FAQ'
 import { CollectionLab } from './CollectionLab'
 import { ErrorBoundary } from '@/components/shared/ErrorBoundary'
-import { cn } from '@/lib/utils'
-import {
-  getDashboardTabs,
-  normalizeDashboardTab,
-  type DashboardTabKey,
-} from '@/lib/dashboard-tabs'
 
-export function DashboardClient() {
-  const visibleTabs = getDashboardTabs()
-  const [activeTab, setActiveTab] = useState<DashboardTabKey>('research-lab')
-  const [faqVisited, setFaqVisited] = useState(false)
+type DashboardTab = 'research-lab' | 'faq'
 
-  const activateTab = useCallback((tab: DashboardTabKey) => {
-    if (tab === 'faq') setFaqVisited(true)
+const triggerClass = 'relative inline-flex h-10 shrink-0 items-center whitespace-nowrap px-1 text-sm font-medium text-[var(--muted-2)] transition-colors duration-200 hover:text-[var(--platinum)] focus-visible:text-[var(--platinum)] data-[state=active]:text-[var(--white)]'
+const panelClass = 'outline-none data-[state=inactive]:hidden data-[state=active]:animate-in data-[state=active]:fade-in-0 data-[state=active]:duration-300'
+
+export function DashboardClient({ initialTab = 'research-lab' }: { initialTab?: DashboardTab }) {
+  const [activeTab, setActiveTab] = useState(initialTab)
+  // Mount each panel on its first visit, then keep pagination and open answers.
+  const [hasSwitched, setHasSwitched] = useState(false)
+
+  function selectTab(value: string) {
+    const tab = value === 'faq' ? 'faq' : 'research-lab'
+    const url = new URL(window.location.href)
+    url.pathname = tab === 'faq' ? '/faq' : '/'
+    url.searchParams.delete('tab')
+    url.hash = ''
+    window.history.replaceState(null, '', url)
     setActiveTab(tab)
-  }, [])
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search)
-    const tab = params.get('tab')
-    if (tab) activateTab(normalizeDashboardTab(tab, visibleTabs))
-    if (params.has('tab')) {
-      params.delete('tab')
-      const query = params.toString()
-      window.history.replaceState(
-        null,
-        '',
-        `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`,
-      )
-    }
-  }, [activateTab, visibleTabs])
+    setHasSwitched(true)
+  }
 
   return (
     <div className="dashboard-surface relative min-h-screen">
@@ -50,54 +40,26 @@ export function DashboardClient() {
           </div>
         </header>
 
-        <Tabs
-          value={activeTab}
-          onValueChange={(value) => activateTab(normalizeDashboardTab(value, visibleTabs))}
-          className="gap-0"
-        >
-          <TabsList className="flex w-full justify-start gap-8 sm:gap-10 overflow-x-auto no-scrollbar rounded-none border-0 border-b border-[var(--line)] bg-transparent h-auto p-0">
-            <DashboardTabTrigger value="research-lab" label="Collection" />
-            <DashboardTabTrigger value="faq" label="FAQ" />
-          </TabsList>
+        <Tabs.Root value={activeTab} onValueChange={selectTab}>
+          <Tabs.List aria-label="Dashboard" className="flex items-center gap-8 overflow-x-auto no-scrollbar border-b border-[var(--line)] sm:gap-10">
+            <Tabs.Trigger value="research-lab" className={triggerClass}>Collection</Tabs.Trigger>
+            <Tabs.Trigger value="faq" className={triggerClass}>FAQ</Tabs.Trigger>
+          </Tabs.List>
 
-          <TabsContent value="research-lab" keepMounted className="data-[state=active]:animate-in data-[state=active]:fade-in-0 data-[state=active]:duration-300">
-            <ErrorBoundary label="Collection">
-              <CollectionLab active={activeTab === 'research-lab'} />
-            </ErrorBoundary>
-          </TabsContent>
-          {faqVisited && (
-            <TabsContent value="faq" keepMounted className="data-[state=active]:animate-in data-[state=active]:fade-in-0 data-[state=active]:duration-300">
-              <ErrorBoundary label="FAQ"><FAQ /></ErrorBoundary>
-            </TabsContent>
+          {(initialTab === 'research-lab' || hasSwitched) && (
+            <Tabs.Content value="research-lab" forceMount className={panelClass}>
+              <ErrorBoundary label="Collection">
+                <CollectionLab active={activeTab === 'research-lab'} />
+              </ErrorBoundary>
+            </Tabs.Content>
           )}
-        </Tabs>
+          {(initialTab === 'faq' || hasSwitched) && (
+            <Tabs.Content value="faq" forceMount className={panelClass}>
+              <ErrorBoundary label="FAQ"><FAQ /></ErrorBoundary>
+            </Tabs.Content>
+          )}
+        </Tabs.Root>
       </div>
     </div>
-  )
-}
-
-function DashboardTabTrigger({
-  value,
-  label,
-}: {
-  value: DashboardTabKey
-  label: string
-}) {
-  return (
-    <TabsTrigger
-      value={value}
-      className={cn(
-        'relative flex-none inline-flex items-center justify-center rounded-none border-0 bg-transparent',
-        'h-10 px-1 text-[14px] whitespace-nowrap transition-colors duration-200',
-        'text-[var(--muted-2)] dark:text-[var(--muted-2)] hover:bg-transparent',
-        'hover:text-[var(--platinum)] dark:hover:text-[var(--platinum)]',
-        'focus:outline-none focus-visible:text-[var(--platinum)]',
-        'data-[state=active]:bg-transparent dark:data-[state=active]:bg-transparent',
-        'data-[state=active]:text-[var(--white)] dark:data-[state=active]:text-[var(--white)]',
-        'data-[state=active]:shadow-none data-[state=active]:border-transparent dark:data-[state=active]:border-transparent',
-      )}
-    >
-      {label}
-    </TabsTrigger>
   )
 }

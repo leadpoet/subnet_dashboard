@@ -9,6 +9,17 @@ const dashboardBuildVersion = process.env.NODE_ENV === 'development'
 const nextConfig = {
   reactStrictMode: false,
 
+  // Serve the existing FAQ links from a static page before the home route matches.
+  async rewrites() {
+    return {
+      beforeFiles: [{
+        source: '/',
+        has: [{ type: 'query', key: 'tab', value: 'faq' }],
+        destination: '/faq',
+      }],
+    }
+  },
+
   env: {
     DASHBOARD_BUILD_VERSION: dashboardBuildVersion,
   },

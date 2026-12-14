@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import vm from 'node:vm'
 import { dirname, join } from 'node:path'
 import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import TestRenderer, { act } from 'react-test-renderer'
 import ts from 'typescript'
 
@@ -63,6 +64,17 @@ function load(path, extra = '') {
 }
 const { ArenaArchive, RoundWorkspace, CompetitionHistory, CompetitionSelect } = load('src/components/dashboard/ArenaArchive.tsx', '\nexport { RoundWorkspace, CompetitionHistory, CompetitionSelect };')
 const { CollectionLab } = load('src/components/dashboard/CollectionLab.tsx')
+const { DashboardClient } = load('src/components/dashboard/DashboardClient.tsx')
+const homeHtml = renderToStaticMarkup(React.createElement(DashboardClient))
+const faqHtml = renderToStaticMarkup(React.createElement(DashboardClient, { initialTab: 'faq' }))
+assert.ok(homeHtml.includes('Collection status') && !homeHtml.includes('FAQPage'))
+assert.ok(faqHtml.includes('Frequently asked questions') && faqHtml.includes('FAQPage'),
+  'direct FAQ visits must include the answers and schema before hydration')
+assert.ok(!faqHtml.includes('Collection status'), 'a direct FAQ visit must not first paint Collection')
+for (const html of [homeHtml, faqHtml]) {
+  assert.equal((html.match(/role="tab"/g) ?? []).length, 2)
+  assert.equal((html.match(/aria-selected="true"/g) ?? []).length, 1)
+}
 const { AdminResearchLab } = load('src/app/admin/_components/AdminResearchLab.tsx')
 const { normalizeCompetitionSnapshot } = load('src/lib/research-lab-competition.ts')
 // Radix controls use window timers when cleaning up their keyboard state.

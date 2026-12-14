@@ -105,7 +105,7 @@ try {
   const shell = readFileSync('src/components/dashboard/DashboardClient.tsx', 'utf8')
   const lab = readFileSync('src/components/dashboard/ArenaArchive.tsx', 'utf8')
   assert.match(shell, /<CollectionLab active=\{activeTab === 'research-lab'\}/)
-  assert.match(shell, /<TabsContent value="research-lab" keepMounted[^>]*>\s*<ErrorBoundary label="Collection">\s*<CollectionLab active=/)
+  assert.match(shell, /<Tabs\.Content value="research-lab" forceMount[^>]*>\s*<ErrorBoundary label="Collection">\s*<CollectionLab active=/)
   assert.doesNotMatch(shell, /offsetWidth|offsetLeft|ResizeObserver|dataset\.input/)
   assert.doesNotMatch(shell, /Fulfillment|\/api\/dashboard/)
   assert.match(lab, /useVisiblePolling\(fetchData, 60_000, \{ enabled: active && !historyOpen \}\)/)
