@@ -396,23 +396,23 @@ export function normalizeCompetitionHistory(value: unknown): CompetitionHistoryP
   return { entries, nextCursor }
 }
 
-export function normalizeCompetitionBenchmark(
-  value: unknown,
-  expectedRound?: Pick<CompetitionRoundSummary, 'roundId' | 'icpSetDate' | 'publicAt' | 'benchmarkIcpCount'>,
-): CompetitionBenchmark | null {
+type BenchmarkRound = Pick<CompetitionRoundSummary, 'roundId' | 'icpSetDate' | 'publicAt' | 'benchmarkIcpCount'>
+
+export function benchmarkMatchesRound(benchmark: BenchmarkRound, round: BenchmarkRound): boolean {
+  return benchmark.roundId === round.roundId
+    && (round.icpSetDate === null || benchmark.icpSetDate === round.icpSetDate)
+    && (round.publicAt === null || benchmark.publicAt === round.publicAt)
+    && benchmark.benchmarkIcpCount === round.benchmarkIcpCount
+}
+
+export function normalizeCompetitionBenchmark(value: unknown, expectedRound?: BenchmarkRound): CompetitionBenchmark | null {
   const source = record(value)
   const roundId = text(source?.round_id)
   const icpSetDate = calendarDate(source?.icp_set_date)
   const publicAt = utcTimestamp(source?.public_at)
   const benchmarkIcpCount = source ? benchmarkCount(source) : null
   if (!source || !roundId || !icpSetDate || !publicAt || benchmarkIcpCount === null || !Array.isArray(source.icps)) return null
-  if (
-    expectedRound
-    && (roundId !== expectedRound.roundId
-      || (expectedRound.icpSetDate !== null && icpSetDate !== expectedRound.icpSetDate)
-      || (expectedRound.publicAt !== null && publicAt !== expectedRound.publicAt)
-      || benchmarkIcpCount !== expectedRound.benchmarkIcpCount)
-  ) return null
+  if (expectedRound && !benchmarkMatchesRound({ roundId, icpSetDate, publicAt, benchmarkIcpCount }, expectedRound)) return null
   const icps = source.icps.map((item) => {
     const row = record(item)
     const position = integer(row?.icp_position)
