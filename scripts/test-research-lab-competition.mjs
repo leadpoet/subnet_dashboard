@@ -488,6 +488,11 @@ try {
     code: { available: false, available_at: null, url: null },
   }
   const publishedZdr = normalizeCompetitionSubmissions({ submissions: [publishedZdrRow] })[0]
+  for (const status of ['provider_blocked', 'evaluation_incomplete']) {
+    const row = { ...publishedZdr, status, evaluation: { ...publishedZdr.evaluation, state: status } }
+    assert.equal(renderedModule.exports.filterSubmissions([row], '', 'failed').length, 1, status)
+    assert.equal(renderedModule.exports.filterSubmissions([row], '', 'scored').length, 0, status)
+  }
   assert.equal(publishedZdr.status, 'provider_blocked', 'the published exclusion status remains unchanged')
   assert.equal(publishedZdr.finalScore, null, 'a blocked published row does not gain a score')
   assert.equal(publishedZdr.evaluation.state, 'provider_blocked')

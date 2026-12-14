@@ -663,7 +663,7 @@ function filterSubmissions(submissions: CompetitionSubmission[], query: string, 
     if (status === 'evaluating') return submission.evaluation?.state === 'evaluating'
     if (status === 'queued') return submission.evaluation?.state === 'queued' || ['accepted', 'queued'].includes(submission.status)
     if (status === 'retrying') return isSubmissionRetrying(submission)
-    if (status === 'failed') return submission.evaluation?.state === 'failed' || ['scoring_failed', 'review_failed', 'review_rejected'].includes(submission.status)
+    if (status === 'failed') return submission.evaluation?.state === 'failed' || ['scoring_failed', 'review_failed', 'review_rejected', 'provider_blocked', 'evaluation_incomplete'].includes(submission.status)
     if (status === 'rejected') return submission.status === 'review_rejected'
     if (status === 'review') return submission.status === 'review_failed' || ['pending', 'running', 'in_progress', 'error'].includes(submission.codeReview.status ?? '')
     if (status === 'scored') return submission.evaluation?.state === 'completed' || ['scored', 'champion'].includes(submission.status)
