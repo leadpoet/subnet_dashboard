@@ -31,6 +31,7 @@ import {
   formatRewardSeatShare,
   currentChampionRound,
   latestChampionScore,
+  benchmarkMatchesRound,
   normalizeCompetitionBenchmark,
   normalizeCompetitionCode,
   normalizeCompetitionResults,
@@ -468,7 +469,8 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
   // Null means no successful response for this round; [] is a real empty result.
   const [submissionSnapshot, setSubmissions] = useState<CompetitionSubmission[] | null>(null)
   const submissions = submissionSnapshot ?? []
-  const [benchmark, setBenchmark] = useState<CompetitionBenchmark | null>(null)
+  const [lastBenchmark, setBenchmark] = useState<CompetitionBenchmark | null>(null)
+  const benchmark = lastBenchmark && benchmarkMatchesRound(lastBenchmark, round) ? lastBenchmark : null
   const [benchmarkState, setBenchmarkState] = useState<ReleaseState>('loading')
   const [query, setQuery] = useState('')
   const searchInputRef = useRef<HTMLInputElement>(null)
@@ -476,8 +478,8 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
   const [page, setPage] = useState(0)
   const [selectedSubmissionId, setSelectedSubmissionId] = useState<string | null>(initialSubmissionId)
   const [expanded, setExpanded] = useState(inspectionOnly)
-  const [roundLoading, setRoundLoading] = useState(true)
   const [roundError, setRoundError] = useState<string | null>(null)
+  const roundLoading = submissionSnapshot === null && roundError === null
   const [results, setResults] = useState<CompetitionSubmissionResults | null>(null)
   const [resultsState, setResultsState] = useState<ReleaseState>('idle')
   const [code, setCode] = useState<CompetitionCode | null>(null)
@@ -485,7 +487,6 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
   const [selectedFile, setSelectedFile] = useState<string | null>(null)
   const roundRequestRef = useRef(0)
   const benchmarkRequestRef = useRef(0)
-  const benchmarkReleasedRef = useRef(false)
   const selectedSubmissionIdRef = useRef(initialSubmissionId)
   const selectSubmission = useCallback((submissionId: string | null) => {
     selectedSubmissionIdRef.current = submissionId
@@ -493,10 +494,13 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
   }, [])
 
   useEffect(() => {
-    benchmarkReleasedRef.current = false
     setExpanded(inspectionOnly)
     setPage(0)
-    setRoundLoading(true); setRoundError(null); setBenchmark(null); setBenchmarkState('loading'); setSubmissions(null); selectSubmission(initialSubmissionId)
+    setRoundError(null)
+    setBenchmark(null)
+    setBenchmarkState('loading')
+    setSubmissions(null)
+    selectSubmission(initialSubmissionId)
     return () => { roundRequestRef.current += 1; benchmarkRequestRef.current += 1 }
   }, [roundId, selectSubmission, initialSubmissionId, inspectionOnly])
 
@@ -509,13 +513,13 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
         setSubmissions(next)
         setRoundError(null)
       } else {
+        setSubmissions(null)
         setRoundError('Latest submission refresh did not return public data.')
       }
     } catch (requestError) {
       if (request !== roundRequestRef.current) return
       setRoundError(`Latest submission refresh failed: ${errorMessage(requestError, 'request failed')}`)
     }
-    setRoundLoading(false)
   }, [roundId])
 
   useVisiblePolling(refreshRound, 60_000, { enabled: active })
@@ -527,19 +531,16 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
     try {
       const response = await fetchReleasedJson(`/api/research-lab/rounds/${encodeURIComponent(roundId)}/benchmark`)
       if (request !== benchmarkRequestRef.current) return
-      if (response.state === 'available') {
-        const next = normalizeCompetitionBenchmark(response.body, { roundId, icpSetDate, publicAt, benchmarkIcpCount })
-        if (next) {
-          benchmarkReleasedRef.current = true
-          setBenchmark(next); setBenchmarkState('available')
-        } else setBenchmarkState('error')
-      } else if (!benchmarkReleasedRef.current) {
-        setBenchmark(null); setBenchmarkState(response.state)
+      if (response.state === 'gated') {
+        setBenchmark(null)
+        setBenchmarkState('gated')
+        return
       }
+      const next = normalizeCompetitionBenchmark(response.body, { roundId, icpSetDate, publicAt, benchmarkIcpCount })
+      if (next) setBenchmark(next)
+      setBenchmarkState(next ? 'available' : 'error')
     } catch {
-      if (request !== benchmarkRequestRef.current) return
-      if (!benchmarkReleasedRef.current) setBenchmarkState('error')
-      else setRoundError('Latest benchmark refresh failed. The last public snapshot remains shown.')
+      if (request === benchmarkRequestRef.current) setBenchmarkState('error')
     }
   }, [roundId, icpSetDate, publicAt, benchmarkIcpCount])
 
@@ -570,7 +571,7 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
     setResultsState((current) => current === 'available' ? current : 'loading')
     fetchReleasedJson(`/api/research-lab/rounds/${encodeURIComponent(requestedRoundId)}/results/${encodeURIComponent(requestedSubmissionId)}`, controller.signal).then((response) => {
       if (controller.signal.aborted) return
-      if (response.state !== 'available') { setResultsState(response.state); return }
+      if (response.state !== 'available') { setResults(null); setResultsState(response.state); return }
       const normalized = normalizeCompetitionResults(response.body, { roundId, benchmarkIcpCount })
       if (
         selectedSubmissionIdRef.current !== requestedSubmissionId
@@ -580,7 +581,11 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
         setResults(null); setResultsState('error'); return
       }
       setResults(normalized); setResultsState('available')
-    }).catch(() => { if (!controller.signal.aborted) setResultsState('error') })
+    }).catch(() => {
+      if (controller.signal.aborted) return
+      setResults(null)
+      setResultsState('error')
+    })
     return () => controller.abort()
   }, [inspectionOpen, resultId, roundId, benchmarkIcpCount, submissionSnapshot])
 
@@ -604,7 +609,9 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
     <div className="mb-6 flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><h3 className="text-[14px] text-[var(--white)]">Agent evaluation</h3><p className="mt-1 text-[12px] text-[var(--muted)]">{formatUtcDate(round.evaluationDate)}</p><p className="mt-2 break-all font-mono text-[12px] text-[var(--muted-2)]">Submission · {selectedSubmission.submissionId}</p><p className="mt-1 break-all font-mono text-[12px] text-[var(--muted-2)]">{selectedMiner ? `Miner hotkey · ${selectedMiner}` : 'Run by organizer'}</p></div><button type="button" onClick={() => { setExpanded(false); document.getElementById(`evaluation-toggle-${selectedSubmission.submissionId}`)?.focus() }} className={`${inspectionOnly ? 'hidden' : ''} ${secondaryButtonClass}`}>Close evaluation</button></div>
     <div className="mb-4 text-[12px] text-[var(--muted)]"><SubmissionStatus submission={selectedSubmission} round={round} /></div>
     <EvaluationRunSummary submission={selectedSubmission} />
-    <div className="grid min-w-0 grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1.5fr)_minmax(260px,0.5fr)]"><PublishedResults benchmark={benchmark} benchmarkState={benchmarkState} results={results} resultsState={resultsState} round={round} submission={selectedSubmission} /><SourcePanel submission={selectedSubmission} cancelled={round.status === 'cancelled'} code={code} codeState={codeState} selectedFile={selectedCodeFile} onSelectFile={setSelectedFile} onRequest={() => void requestCode()} /></div>
+    {inspectionOnly && roundError && <InlineNotice>Refresh unavailable. Last known submission shown.</InlineNotice>}
+    {benchmark && benchmarkState === 'error' && <InlineNotice>Refresh unavailable. Last known benchmark shown.</InlineNotice>}
+    <div className="grid min-w-0 grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1.5fr)_minmax(260px,0.5fr)]"><PublishedResults benchmark={benchmark} benchmarkState={benchmark ? 'available' : benchmarkState} results={results} resultsState={resultsState} round={round} submission={selectedSubmission} /><SourcePanel submission={selectedSubmission} cancelled={round.status === 'cancelled'} code={code} codeState={codeState} selectedFile={selectedCodeFile} onSelectFile={setSelectedFile} onRequest={() => void requestCode()} /></div>
   </div> : null
   if (inspectionOnly) return roundLoading ? <div className="p-5"><SubmissionRowsLoading /></div> : inspection ?? <InlineNotice>{roundError ?? 'Submission details are unavailable.'}</InlineNotice>
   const hasFilters = query !== '' || statusFilter !== 'all'

@@ -583,6 +583,47 @@ try {
   assert.doesNotMatch(markup(), /Agent evaluation/)
   await unmount()
 
+  // A published benchmark may be retained through a transport failure. A
+  // public release gate is authoritative, even after earlier successful reads.
+  respond = publicResponse
+  await act(async () => { renderer = TestRenderer.create(React.createElement(RoundWorkspace, {
+    round: normalizedRound, active: true, inspectionOnly: true, initialSubmissionId: 'competitor',
+  }), rendererOptions) })
+  assert.match(markup(), /Public ICP 1/)
+  benchmarkGated = true
+  await advance(60_000)
+  assert.doesNotMatch(markup(), /Public ICP 1/, 'a new release gate hides previously visible benchmark text')
+  assert.match(markup(), /ICPs become public/)
+  benchmarkGated = false
+  await advance(60_000)
+  assert.match(markup(), /Public ICP 1/)
+  respond = url => url.endsWith('/benchmark') ? new Response(null, { status: 502 }) : publicResponse(url)
+  await advance(60_000)
+  assert.match(markup(), /Public ICP 1/)
+  assert.match(markup(), /Last known benchmark/, 'the detail view must flag an old benchmark even if the table refresh succeeds')
+  assert.doesNotMatch(markup(), /Last known submissions/)
+  respond = url => url.endsWith('/benchmark') ? Response.json({}) : publicResponse(url)
+  await advance(60_000)
+  assert.match(markup(), /Last known benchmark/)
+  assert.match(markup(), /Public ICP 1/, 'a malformed response cannot replace a valid public benchmark')
+  respond = url => url.endsWith('/submissions') ? new Response(null, { status: 502 }) : publicResponse(url)
+  await advance(60_000)
+  assert.match(markup(), /Last known submission/)
+  assert.doesNotMatch(markup(), /Last known benchmark/)
+  respond = url => url.endsWith('/submissions') ? new Response(null, { status: 403 }) : publicResponse(url)
+  await advance(60_000)
+  assert.doesNotMatch(markup(), /Agent evaluation|Public ICP 1|Last known submission/)
+  assert.match(markup(), /did not return public data/)
+  respond = publicResponse
+  await advance(60_000)
+  assert.match(markup(), /Public ICP 1/)
+  await act(async () => { renderer.update(React.createElement(RoundWorkspace, {
+    round: { ...normalizedRound, publicAt: '2026-10-25T00:00:00Z' },
+    active: true, inspectionOnly: true, initialSubmissionId: 'competitor',
+  })) })
+  assert.doesNotMatch(markup(), /Public ICP 1/, 'a cached benchmark must still match the current release schedule')
+  await unmount()
+
   // Slow benchmarks must not hide ready submissions or block table updates.
   const slowBenchmark = deferred()
   respond = async (url) => {
