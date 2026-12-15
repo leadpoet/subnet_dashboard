@@ -538,8 +538,9 @@ class Subtensor:
   assert.match(metagraphRouteSource, /private, no-store, max-age=0/)
   assert.doesNotMatch(metagraphRouteSource, /stale-while-revalidate/)
   const weightsAlertsSource = await readFile(resolve('src/app/admin/_components/AdminWeightsAlerts.tsx'), 'utf8')
-  assert.match(metagraphUiSource, /runSingleFlight\(refreshFlight\.current/)
-  assert.match(metagraphUiSource, /useVisiblePolling\(refreshAll, METAGRAPH_REFRESH_INTERVAL_MS\)/)
+  assert.match(metagraphUiSource, /useAdminPolling\(refresh\)/)
+  const pollingSource = await readFile(resolve('src/lib/hooks/useVisiblePolling.ts'), 'utf8')
+  assert.match(pollingSource, /inFlight\.current\?\.poll === poll \? inFlight\.current\.request : refresh\(\)/)
   assert.match(metagraphUiSource, /<AdminWeightsAlerts data=\{data\} error=\{error\} consecutiveFailures=\{consecutiveFailures\}/)
   assert.doesNotMatch(weightsAlertsSource, /fetch\(`\/api\/metagraph/)
   assert.match(weightsAlertsSource, /const CONSECUTIVE_FAILURES_BEFORE_ALERT = 2/)
@@ -687,7 +688,8 @@ class Subtensor:
   assert.match(refreshButtonSource, /subnet71-admin-refresh/)
   assert.doesNotMatch(refreshButtonSource, /router\.refresh\(\)/)
   const researchLabSource = await readFile(resolve('src/app/admin/_components/AdminResearchLab.tsx'), 'utf8')
-  assert.match(researchLabSource, /subnet71-admin-refresh/)
+  assert.match(researchLabSource, /useAdminPolling\(refresh\)/)
+  assert.match(refreshButtonSource, /promises\.push\(refresh\(\)\)/)
   console.log('metagraph-weight-freshness: effective stake, seven-UID roster, owner inclusion, and weight watch wiring passed')
 } finally {
   globalThis.fetch = originalFetch

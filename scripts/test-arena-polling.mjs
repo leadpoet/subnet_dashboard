@@ -1055,7 +1055,14 @@ try {
   let holdGraph = false
   respond = async url => {
     if (url.startsWith('/api/admin/research-lab')) return researchResponse(url)
-    if (url.startsWith('/api/admin/subnet-epoch')) return Response.json({ error: 'No live epoch' }, { status: 503 })
+    if (url.startsWith('/api/admin/subnet-epoch')) {
+      if (!holdGraph) return Response.json({ error: 'No live epoch' }, { status: 503 })
+      return Response.json({
+        schemaVersion: 'subnet71.subnet_epoch_state.v1', headKind: 'best', blockHash: '0x' + 'a'.repeat(64),
+        observedAt: new Date().toISOString(), currentBlock: 50, subnetEpochIndex: 2, tempo: 360,
+        blocksElapsed: 50, blocksRemaining: 310,
+      })
+    }
     if (holdGraph) await pendingGraph.promise
     return Response.json({ hotkeyToUid: {}, currentBlock: 50, tempo: 360, subnetEpochIndex: 2 })
   }
@@ -1066,8 +1073,10 @@ try {
       React.createElement(AdminMetagraph), React.createElement(AdminResearchLab)), rendererOptions)
   })
   assert.deepEqual(paths(), reads)
+  assert.equal(timers.size, 2, 'only the two data polls are needed before the first epoch snapshot')
   calls.length = 0
   await setVisibility('hidden')
+  assert.equal(timers.size, 0, 'hidden admin panels must not tick')
   await advance(60_000)
   assert.deepEqual(paths(), [])
   holdGraph = true
@@ -1080,7 +1089,30 @@ try {
   assert.equal(refreshButton().props.disabled, true)
   await act(async () => { pendingGraph.resolve() })
   assert.equal(refreshButton().props.disabled, false)
+
+  assert.match(markup(), /310 remaining/)
+  assert.equal(timers.size, 3, 'the clock starts once a snapshot is available')
+  await setVisibility('hidden')
+  assert.equal(timers.size, 0, 'a hidden countdown does no work')
+  calls.length = 0
+  await setVisibility('visible')
+  assert.deepEqual(paths(), reads)
+  assert.equal(timers.size, 3, 'resuming restarts just one clock')
+
+  // Manual and scheduled refreshes share the panel lifetime, including a pending read.
+  const pendingAdmin = deferred()
+  const signals = []
+  respond = (url, { signal }) => {
+    signals.push(signal)
+    return pendingAdmin.promise
+  }
+  calls.length = 0
+  await act(async () => { refreshButton().props.onClick() })
+  await advance(30_000)
+  assert.deepEqual(paths(), reads, 'a timer must not duplicate a manual refresh')
   await unmount()
+  assert.ok(signals.every(signal => signal?.aborted), 'leaving admin cancels all three pending reads')
+  await act(async () => { pendingAdmin.resolve(new Response(null, { status: 503 })) })
   console.log('arena-polling: stable refresh counts, honest submissions failures/empty results, selection, release gates, visibility, slow requests, round changes, and admin recovery passed')
 } finally {
   await act(async () => { renderer?.unmount() })

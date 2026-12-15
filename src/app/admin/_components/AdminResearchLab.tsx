@@ -1,8 +1,7 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { runSingleFlight, type SingleFlightState } from '@/lib/single-flight'
-import { useVisiblePolling } from '@/lib/hooks/useVisiblePolling'
+import { useCallback, useState } from 'react'
+import { useAdminPolling } from './AdminRefreshButton'
 import type { AdminResearchLabPayload } from '@/app/api/admin/research-lab/route'
 export type { AdminResearchLabPayload } from '@/app/api/admin/research-lab/route'
 
@@ -16,29 +15,19 @@ export function AdminResearchLab({
   const [payload, setPayload] = useState<AdminResearchLabPayload | null>(initialPayload)
   const [error, setError] = useState(initialError)
 
-  const flight = useRef<SingleFlightState<void>>({ current: null })
-  const refresh = useCallback(() => runSingleFlight(flight.current, async () => {
+  const refresh = useCallback(async (signal: AbortSignal) => {
     try {
-      const response = await fetch(`/api/admin/research-lab?t=${Date.now()}`, { cache: 'no-store' })
+      const response = await fetch(`/api/admin/research-lab?t=${Date.now()}`, { signal, cache: 'no-store' })
       const body = await response.json() as AdminResearchLabPayload & { error?: string }
+      if (signal.aborted) return
       if (!response.ok) throw new Error(body.error || `Arena status API returned ${response.status}`)
       setPayload(body)
       setError(null)
     } catch (refreshError) {
-      setError(refreshError instanceof Error ? refreshError.message : 'Failed to load Arena status')
+      if (!signal.aborted) setError(refreshError instanceof Error ? refreshError.message : 'Failed to load Arena status')
     }
-  }), [])
-
-  useVisiblePolling(refresh, 30_000)
-
-  useEffect(() => {
-    const handleAdminRefresh = (event: Event) => {
-      const detail = (event as CustomEvent<{ promises: Promise<unknown>[] }>).detail
-      detail.promises.push(refresh())
-    }
-    window.addEventListener('subnet71-admin-refresh', handleAdminRefresh)
-    return () => window.removeEventListener('subnet71-admin-refresh', handleAdminRefresh)
-  }, [refresh])
+  }, [])
+  useAdminPolling(refresh)
 
   if (error && !payload) {
     return <div className="rounded-xl border border-red-400/20 bg-red-400/5 p-4 text-sm text-red-200">{error}</div>
