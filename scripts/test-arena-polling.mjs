@@ -837,13 +837,39 @@ try {
   competitor.status = 'scoring'
   competitor.evaluation = { state: 'evaluating', validators: [{ hotkey: '5Validator', phase: 'scoring' }] }
 
+  const buttonWith = (text) => renderer.root.findAllByType('button').find((button) => button.props.children === text)
+  // History has a separate endpoint. A stalled rounds request must not block it.
+  const slowCompetition = deferred()
+  let competitionSignal
+  respond = (url, options) => {
+    if (url.endsWith('/competition')) {
+      competitionSignal = options.signal
+      return slowCompetition.promise
+    }
+    if (url.includes('/history?')) return Response.json({ rounds: [], submissions: [], next_cursor: null })
+    return publicResponse(url)
+  }
+  await act(async () => { renderer = TestRenderer.create(React.createElement(ArenaArchive), rendererOptions) })
+  assert.match(markup(), /Loading competition/)
+  assert.ok(!buttonWith('Browse history').props.disabled, 'history is independent of the rounds response')
+  await act(async () => { buttonWith('Browse history').props.onClick() })
+  assert.match(markup(), /No published submissions match these filters/)
+  assert.equal(competitionSignal?.aborted, true)
+  await act(async () => { slowCompetition.resolve(new Response(null, { status: 503 })) })
+  assert.doesNotMatch(markup(), /Loading competition|Competition data is temporarily unavailable/)
+  assert.equal(count('/submissions'), 0)
+  respond = publicResponse
+  await act(async () => { buttonWith('Back to rounds').props.onClick() })
+  assert.match(markup(), /5Competitor/)
+  assert.equal(count('/competition'), 2)
+  await unmount()
+
   // Recovery can publish a blocked entrant in history without a current submission.
   const blocked = { round_id: round.round_id, submission_id: 'blocked', miner_hotkey: '5Blocked', status: 'provider_blocked', final_score: null }
   respond = (url) => url.includes('/history?')
     ? Response.json({ rounds: [{ ...round, status: 'published' }], submissions: [blocked], next_cursor: null })
     : publicResponse(url)
   await act(async () => { renderer = TestRenderer.create(React.createElement(ArenaArchive), rendererOptions) })
-  const buttonWith = (text) => renderer.root.findAllByType('button').find((button) => button.props.children === text)
   await act(async () => { buttonWith('Browse history').props.onClick() })
   const competitionReads = count('/competition')
   await advance(5 * 60_000)
