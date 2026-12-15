@@ -31,9 +31,8 @@ try {
     competitionSubmissionEvaluationNotice,
     competitionSubmissionStatusLabel,
     competitionRoundOptions,
-    competitionChampionHistory,
+    competitionChampionSummary,
     formatCompetitionScore,
-    currentChampionRound,
     latestChampionScore,
     competitionSubmissionMiner,
     normalizeCompetitionBenchmark,
@@ -90,7 +89,7 @@ try {
   const activeRound = { ...snapshot.latestRound, roundId: 'arena-2026-09-10', status: 'stage2', cancelReason: null }
   const activeSnapshot = { ...snapshot, latestRound: activeRound }
   assert.equal(competitionRoundOptions(activeSnapshot)[0].roundId, activeRound.roundId, 'the newer active round remains selected')
-  assert.equal(currentChampionRound(snapshot), null, 'a baseline must never masquerade as a champion')
+  assert.equal(competitionChampionSummary(snapshot).round, null, 'a baseline must never masquerade as a champion')
   const historyRound = (date, finalScore, overrides = {}) => ({
     ...snapshot.latestCompletedRound, roundId: `arena-${date}`, evaluationDate: date,
     publishedAt: `${date}T18:00:00Z`, submissionCutoff: `${date}T00:00:00Z`, baseline: { submissionId: 'baseline', minerHotkey: '5baseline', finalScore: 99 },
@@ -98,15 +97,15 @@ try {
     ...overrides,
   })
   const historySnapshot = (rounds, refs = {}) => ({ ...snapshot, rounds, latestRound: null, latestCompletedRound: null, openRound: null, ...refs })
-  assert.deepEqual(competitionChampionHistory(historySnapshot([])), [])
+  assert.deepEqual(competitionChampionSummary(historySnapshot([])).history, [])
   const canonical = historyRound('2026-09-05', 0, { baseline: { submissionId: 'baseline', minerHotkey: '5baseline', finalScore: 0 } })
-  const history = competitionChampionHistory(historySnapshot([
+  const history = competitionChampionSummary(historySnapshot([
     historyRound('2026-09-10', 4.633, { baseline: { submissionId: 'baseline', minerHotkey: '5baseline', finalScore: null } }), historyRound('2026-09-06', null), canonical,
     historyRound('2026-09-07', 80, { status: 'cancelled' }),
     historyRound('2026-09-08', 70, { status: 'stage2' }),
     historyRound('2026-09-09', 60, { status: 'scoring_failed' }),
     historyRound(null, 90), historyRound('2026-02-30', 90),
-  ], { latestCompletedRound: { ...canonical, champion: { ...canonical.champion, finalScore: 99 } } }))
+  ], { latestCompletedRound: { ...canonical, champion: { ...canonical.champion, finalScore: 99 } } })).history
   assert.deepEqual(history.map((point) => point.evaluationDate), ['2026-09-05', '2026-09-10'], 'history sorts valid UTC evaluation dates and plots only days with a published score')
   assert.deepEqual(history.map((point) => point.score), [0, 4.633], 'true zero is retained; pending, failed, cancelled and missing scores are not plotted')
   assert.deepEqual(history.map((point) => point.baselineScore), [0, null], 'baseline scores follow the same published evaluation day while missing values and zero stay distinct')
@@ -114,43 +113,47 @@ try {
   assert.ok(!history.some((point) => point.evaluationDate === '2026-09-06'), 'a promoted winner with a missing score never falls back to the defending champion score')
   assert.equal(history[0].timestamp, Date.parse('2026-09-05T00:00:00Z'))
   assert.equal(history[0].roundId, canonical.roundId, 'canonical history wins over stale round references')
-  assert.equal(competitionChampionHistory(historySnapshot([canonical, canonical])).length, 1, 'duplicate references do not add chart points')
-  assert.equal(competitionChampionHistory(historySnapshot([], { latestCompletedRound: canonical }))[0].score, 0, 'a published canonical reference outside the history list is included')
+  assert.equal(competitionChampionSummary(historySnapshot([canonical, canonical])).history.length, 1, 'duplicate references do not add chart points')
+  assert.equal(competitionChampionSummary(historySnapshot([], { latestCompletedRound: canonical })).history[0].score, 0, 'a published canonical reference outside the history list is included')
   const laterRelease = historyRound('2026-09-05', 2, { roundId: 'arena-rerun', publishedAt: '2026-09-05T20:00:00Z' })
-  assert.equal(competitionChampionHistory(historySnapshot([laterRelease, canonical]))[0].score, 2, 'a repeated evaluation day uses the latest published release regardless of input order')
+  assert.equal(competitionChampionSummary(historySnapshot([laterRelease, canonical])).history[0].score, 2, 'a repeated evaluation day uses the latest published release regardless of input order')
+  const heldRerun = { ...laterRelease, champion: null, promotionStatus: 'not_required' }
+  const sameDay = competitionChampionSummary(historySnapshot([heldRerun, canonical]))
+  assert.equal(sameDay.round.roundId, canonical.roundId, 'a later held release does not undo an earlier promotion')
+  assert.equal(sameDay.history[0].roundId, heldRerun.roundId, 'the chart uses the final release that day')
   const baselineRerun = historyRound('2026-09-05', 2, { roundId: 'arena-rerun', publishedAt: '2026-09-05T20:00:00Z', baseline: { submissionId: 'baseline', minerHotkey: '5baseline', finalScore: 23 } })
-  assert.equal(competitionChampionHistory(historySnapshot([baselineRerun, canonical]))[0].baselineScore, 23, 'same-day baseline uses the same latest published release as its champion score')
-  assert.equal(competitionChampionHistory(historySnapshot([
+  assert.equal(competitionChampionSummary(historySnapshot([baselineRerun, canonical])).history[0].baselineScore, 23, 'same-day baseline uses the same latest published release as its champion score')
+  assert.equal(competitionChampionSummary(historySnapshot([
     laterRelease, historyRound('2026-09-05', 3, { roundId: 'offset-release', publishedAt: '2026-09-05T17:00:00-04:00' }),
-  ]))[0].score, 3, 'release ordering compares UTC instants rather than timestamp strings')
+  ])).history[0].score, 3, 'release ordering compares UTC instants rather than timestamp strings')
   const month = Array.from({ length: 26 }, (_, day) => historyRound(`2026-09-${String(day + 5).padStart(2, '0')}`, day))
-  const fullHistory = competitionChampionHistory(historySnapshot(month))
+  const fullHistory = competitionChampionSummary(historySnapshot(month)).history
   assert.equal(fullHistory.length, 26, 'chart covers every published day from the first published score, not a recent window')
   assert.equal(fullHistory[0].evaluationDate, '2026-09-05')
   assert.equal(fullHistory.at(-1).score, 25)
   const unscoredStart = historyRound('2026-09-01', null, { champion: null, promotionStatus: 'not_required', baseline: { submissionId: 'baseline', minerHotkey: '5baseline', finalScore: null } })
-  assert.equal(competitionChampionHistory(historySnapshot([unscoredStart, canonical]))[0].evaluationDate, '2026-09-05', 'chart starts at the first published score')
-  assert.deepEqual(competitionChampionHistory(historySnapshot([unscoredStart])), [], 'published rounds without any score leave the chart empty')
+  assert.equal(competitionChampionSummary(historySnapshot([unscoredStart, canonical])).history[0].evaluationDate, '2026-09-05', 'chart starts at the first published score')
+  assert.deepEqual(competitionChampionSummary(historySnapshot([unscoredStart])).history, [], 'published rounds without any score leave the chart empty')
   const latePromotion = historyRound('2026-10-01', 40, { publishedAt: '2026-10-02T07:55:00Z' })
-  const lateHistory = competitionChampionHistory(historySnapshot([
+  const lateHistory = competitionChampionSummary(historySnapshot([
     latePromotion, historyRound('2026-10-02', 30, { champion: null, promotionStatus: 'not_required' }),
     historyRound('2026-10-03', 30, { champion: null, promotionStatus: 'not_required' }),
-  ]))
+  ])).history
   assert.deepEqual(lateHistory.map((point) => point.score), [40, 99, 99], 'every published day plots the score its defending champion actually earned')
   assert.deepEqual(lateHistory.map((point) => point.championNotRerun), [false, false, false], 'publication times never imply which champion defended')
   assert.deepEqual(lateHistory.map((point) => point.championHotkey), ['5winner', null, null], 'a held day the gateway does not name stays unnamed')
   const namedDefender = { submissionId: 'winner-2026-09-28', minerHotkey: '5older' }
-  const gatewayHistory = competitionChampionHistory(historySnapshot([
+  const gatewayHistory = competitionChampionSummary(historySnapshot([
     historyRound('2026-10-01', 40),
     historyRound('2026-10-02', 30, { champion: null, promotionStatus: 'not_required', defendingChampion: namedDefender }),
     historyRound('2026-10-03', 30, { champion: null, promotionStatus: 'not_required', defendingChampion: { submissionId: 'winner-2026-10-01', minerHotkey: '5winner' } }),
-  ]))
+  ])).history
   assert.deepEqual(gatewayHistory.map((point) => point.championNotRerun), [false, true, false], 'a named defender older than the latest promotion is a previous champion')
   assert.deepEqual(gatewayHistory.map((point) => point.championHotkey), ['5winner', '5older', '5winner'], 'each day names the champion that actually ran')
-  const lateCrowning = competitionChampionHistory(historySnapshot([latePromotion, historyRound('2026-10-02', 50)]))
+  const lateCrowning = competitionChampionSummary(historySnapshot([latePromotion, historyRound('2026-10-02', 50)])).history
   assert.deepEqual(lateCrowning.map((point) => point.score), [40, 50], 'a crowning day after a late promotion shows its winner')
   assert.equal(lateCrowning[1].championNotRerun, false)
-  const rolloverHistory = competitionChampionHistory(historySnapshot([historyRound('2026-12-31', 1), historyRound('2027-01-02', 2)]))
+  const rolloverHistory = competitionChampionSummary(historySnapshot([historyRound('2026-12-31', 1), historyRound('2027-01-02', 2)])).history
   assert.deepEqual(rolloverHistory.map((point) => point.evaluationDate), ['2026-12-31', '2027-01-02'], 'history crosses UTC year boundaries without a local-time shift')
   assert.deepEqual(rolloverHistory.map((point) => point.timestamp), [Date.parse('2026-12-31T00:00:00Z'), Date.parse('2027-01-02T00:00:00Z')])
 
@@ -161,24 +164,24 @@ try {
   const superseded = historyRound('2026-10-10', 95, { promotionStatus: 'superseded', ...defendedBy })
   const held = historyRound('2026-10-11', null, { champion: null, promotionStatus: 'not_required', ...defendedBy })
   const championSnapshot = historySnapshot([held, superseded, pending, inProgress, promoted], { latestRound: inProgress, latestCompletedRound: held })
-  assert.equal(currentChampionRound(championSnapshot)?.roundId, promoted.roundId, 'active, pending, superseded and no-winner rounds cannot replace the reigning champion')
-  assert.equal(currentChampionRound(championSnapshot)?.champion.finalScore, 5.75, 'headline uses winning score instead of a subsequent baseline evaluation')
-  assert.equal(currentChampionRound(historySnapshot([canonical]))?.champion.finalScore, 0, 'zero is a valid winning score')
-  assert.equal(currentChampionRound(historySnapshot([], { latestCompletedRound: promoted }))?.roundId, promoted.roundId, 'include published references outside history')
-  assert.equal(currentChampionRound(historySnapshot([promoted], { latestCompletedRound: { ...promoted, champion: { ...promoted.champion, finalScore: 99 } } }))?.champion.finalScore, 5.75, 'canonical record wins over a stale reference')
+  const { round: championRound, history: championHistory } = competitionChampionSummary(championSnapshot)
+  assert.equal(championRound?.roundId, promoted.roundId, 'active, pending, superseded and no-winner rounds cannot replace the reigning champion')
+  assert.equal(championRound?.champion.finalScore, 5.75, 'headline uses winning score instead of a subsequent baseline evaluation')
+  assert.equal(competitionChampionSummary(historySnapshot([canonical])).round?.champion.finalScore, 0, 'zero is a valid winning score')
+  assert.equal(competitionChampionSummary(historySnapshot([], { latestCompletedRound: promoted })).round?.roundId, promoted.roundId, 'include published references outside history')
+  assert.equal(competitionChampionSummary(historySnapshot([promoted], { latestCompletedRound: { ...promoted, champion: { ...promoted.champion, finalScore: 99 } } })).round?.champion.finalScore, 5.75, 'canonical record wins over a stale reference')
   const missingChampionScore = historyRound('2026-10-12', null)
-  assert.equal(currentChampionRound(historySnapshot([promoted, missingChampionScore]))?.champion.finalScore, null, 'a newer promoted champion with a missing score must not inherit the old champion score')
-  assert.equal(currentChampionRound(historySnapshot([historyRound(null, 99)])), null, 'unknown evaluation dates must not displace the current champion')
-  const championHistory = competitionChampionHistory(championSnapshot)
+  assert.equal(competitionChampionSummary(historySnapshot([promoted, missingChampionScore])).round?.champion.finalScore, null, 'a newer promoted champion with a missing score must not inherit the old champion score')
+  assert.equal(competitionChampionSummary(historySnapshot([historyRound(null, 99)])).round, null, 'unknown evaluation dates must not displace the current champion')
   assert.deepEqual(championHistory.map((point) => point.score), [5.75, 99, 99, 99], 'each published day shows the champion score: the promoted winner on its day, otherwise the defending champion; unfinished rounds are not plotted')
   assert.deepEqual(championHistory.map((point) => point.newChampion), [true, false, false, false], 'pending, superseded and no-winner days never crown a new champion')
   assert.deepEqual(championHistory.map((point) => point.challengerScore), [null, 90, 95, null], 'unpromoted winners stay visible as challengers')
   assert.equal(championHistory[0].championHotkey, '5winner')
   assert.deepEqual(championHistory.map((point) => point.championHotkey), ['5winner', '5winner', '5winner', '5winner'], 'held days name the champion the gateway reports')
-  const latest = latestChampionScore(currentChampionRound(championSnapshot), championHistory)
+  const latest = latestChampionScore(championRound, championHistory)
   assert.deepEqual([latest.evaluationDate, latest.score, latest.newChampion], ['2026-10-11', 99, false], 'the headline uses the champion’s latest daily score')
-  assert.equal(latestChampionScore(promoted, competitionChampionHistory(historySnapshot([promoted]))).score, 5.75, 'a champion without a later day keeps its winning score')
-  const olderLatest = competitionChampionHistory(historySnapshot([promoted, { ...held, defendingChampion: namedDefender }]))
+  assert.equal(latestChampionScore(promoted, competitionChampionSummary(historySnapshot([promoted])).history).score, 5.75, 'a champion without a later day keeps its winning score')
+  const olderLatest = competitionChampionSummary(historySnapshot([promoted, { ...held, defendingChampion: namedDefender }])).history
   assert.equal(latestChampionScore(promoted, olderLatest).evaluationDate, '2026-10-07', 'a day run by an older champion is not the current champion’s score')
   assert.equal(latestChampionScore(null, championHistory), null)
   assert.equal(championHistory.at(-2).promotionStatus, 'superseded', 'history preserves promotion outcome for tooltip context')
@@ -759,12 +762,12 @@ try {
   assert.match(finalMarkup, /0\.00/, 'a published zero baseline is not pending')
   assert.match(renderSummary(snapshot.latestRound), /Cancelled round/)
   assert.doesNotMatch(renderSummary(snapshot.latestRound), /Decision follows completed evaluation/)
-  const championMarkup = renderToStaticMarkup(React.createElement(renderedModule.exports.ChampionSummary, { round: currentChampionRound(championSnapshot) }))
+  const championMarkup = renderToStaticMarkup(React.createElement(renderedModule.exports.ChampionSummary, { round: championRound }))
   assert.match(championMarkup, /Current champion/)
   assert.match(championMarkup, /5\.75/)
   assert.match(championMarkup, /Winning score · crowned Oct 7, 2026/)
   assert.doesNotMatch(championMarkup, /99\.00|Defending champion score|Baseline/)
-  const latestMarkup = renderToStaticMarkup(React.createElement(renderedModule.exports.ChampionSummary, { round: currentChampionRound(championSnapshot), history: championHistory, active: false }))
+  const latestMarkup = renderToStaticMarkup(React.createElement(renderedModule.exports.ChampionSummary, { round: championRound, history: championHistory, active: false }))
   assert.match(latestMarkup, />99\.00<span/, 'the headline shows the latest daily score')
   assert.match(latestMarkup, /Latest score · Oct 11, 2026/)
   assert.match(latestMarkup, /Crowned Oct 7, 2026 · winning score 5\.75/)

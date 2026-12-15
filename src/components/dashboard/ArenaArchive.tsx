@@ -17,7 +17,7 @@ import {
   competitionSubmissionEvaluationNotice,
   competitionSubmissionStatusLabel,
   competitionRoundOptions,
-  competitionChampionHistory,
+  competitionChampionSummary,
   competitionRoundOutcome,
   competitionSubmissionPromotionGap,
   compareCompetitionSubmissions,
@@ -31,7 +31,6 @@ import {
   competitionRewardSeatReductions,
   formatCompetitionScore,
   formatRewardSeatShare,
-  currentChampionRound,
   latestChampionScore,
   benchmarkMatchesRound,
   normalizeCompetitionBenchmark,
@@ -49,7 +48,6 @@ import {
   type CompetitionIcp,
   type CompetitionRoundSummary,
   type CompetitionScoringAttribution,
-  type CompetitionSnapshot,
   type CompetitionSubmission,
   type CompetitionSubmissionResults,
 } from '@/lib/research-lab-competition'
@@ -71,12 +69,28 @@ const historyDateFormatter = new Intl.DateTimeFormat('en-US', {
   month: 'short', day: 'numeric', timeZone: 'UTC',
 })
 
+function prepareArchive(response: unknown) {
+  const snapshot = normalizeCompetitionSnapshot(response)
+  if (!snapshot) throw new Error('Invalid competition snapshot')
+  const rounds = competitionRoundOptions(snapshot)
+  return {
+    rounds,
+    options: rounds.map((round) => ({
+      value: round.roundId,
+      label: `${round.evaluationDate ? formatUtcDate(round.evaluationDate) : round.roundId} · ${roundStatusLabel(round.status).replace(' in progress', '')}`,
+    })),
+    openRound: snapshot.openRound,
+    latestCompletedRound: snapshot.latestCompletedRound,
+    champion: competitionChampionSummary(snapshot),
+    updatedAt: Date.now(),
+  }
+}
+
 export function ArenaArchive({ active = true }: { active?: boolean } = {}) {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [selectedRoundId, setSelectedRoundId] = useState<string | null>(null)
-  const [competition, setCompetition] = useState<CompetitionSnapshot | null>(null)
+  const [competition, setCompetition] = useState<ReturnType<typeof prepareArchive> | null>(null)
   const [refreshFailed, setRefreshFailed] = useState(false)
-  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null)
   const [validatorNames, setValidatorNames] = useState<Record<string, string>>({})
   const refreshValidatorNames = useCallback(async (signal: AbortSignal) => {
     try {
@@ -113,12 +127,10 @@ export function ArenaArchive({ active = true }: { active?: boolean } = {}) {
     try {
       const response = await fetchJson('/api/research-lab/competition', signal)
       if (signal.aborted) return
-      const normalized = normalizeCompetitionSnapshot(response)
-      if (!normalized) throw new Error('Invalid competition snapshot')
-      setCompetition(normalized)
-      setSelectedRoundId((current) => current && competitionRoundOptions(normalized).some((round) => round.roundId === current) ? current : null)
+      const next = prepareArchive(response)
+      setCompetition(next)
+      setSelectedRoundId((current) => current && next.rounds.some((round) => round.roundId === current) ? current : null)
       setRefreshFailed(false)
-      setLastUpdatedAt(Date.now())
     } catch {
       if (!signal.aborted) setRefreshFailed(true)
     }
@@ -126,7 +138,7 @@ export function ArenaArchive({ active = true }: { active?: boolean } = {}) {
 
   const retryRounds = useVisiblePolling(fetchData, 60_000, { enabled: active && !historyOpen })
 
-  const roundOptions = !historyOpen && competition ? competitionRoundOptions(competition) : []
+  const roundOptions = competition?.rounds ?? []
   const selectedRound = roundOptions.find((round) => round.roundId === selectedRoundId) ?? roundOptions[0] ?? null
   const currentRound = rewardStatus?.current
   const championRetired = currentRound?.championRetired === true
@@ -148,7 +160,7 @@ export function ArenaArchive({ active = true }: { active?: boolean } = {}) {
           </Unavailable>
         ) : <ArchiveLoading />
       ) : selectedRound ? <>
-        {currentRound && <ChampionSummary round={currentChampionRound(competition)} history={competitionChampionHistory(competition)} active={active}
+        {currentRound && <ChampionSummary {...competition.champion} active={active}
           kingHotkey={currentRound.kingHotkey} championRetired={championRetired} />}
         {!rewardStatus && rewardRefreshFailed && (
           <Unavailable>
@@ -163,14 +175,14 @@ export function ArenaArchive({ active = true }: { active?: boolean } = {}) {
         </>}
         <div className="mt-6 max-w-sm">
           <span className={filterLabelClass}>Competition round</span>
-          <CompetitionSelect label="Competition round" value={selectedRound.roundId} options={roundOptions.map((round) => ({ value: round.roundId, label: `${round.evaluationDate ? formatUtcDate(round.evaluationDate) : round.roundId} · ${roundStatusLabel(round.status).replace(' in progress', '')}` }))} onChange={setSelectedRoundId} />
+          <CompetitionSelect label="Competition round" value={selectedRound.roundId} options={competition.options} onChange={setSelectedRoundId} />
         </div>
         <RoundSummary round={selectedRound} />
         <RoundWorkspace key={selectedRound.roundId} round={selectedRound} active={active} />
       </> : <p className="border-b border-[var(--line)] py-12 text-[14px] text-[var(--muted)]">No production competition round is available.</p>}
       {!historyOpen && refreshFailed && competition && (
         <p role="status" className="mt-5 text-[12px] text-[var(--muted)]">
-          Couldn’t refresh.{lastUpdatedAt ? ` Showing data from ${formatUtcTime(lastUpdatedAt)}.` : ' Showing the last update.'}
+          Couldn’t refresh. Showing data from {formatUtcTime(competition.updatedAt)}.
           <RetryButton retry={retryRounds}>Retry rounds</RetryButton>
         </p>
       )}

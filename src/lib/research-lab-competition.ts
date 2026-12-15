@@ -568,22 +568,22 @@ function publishedCompetitionRounds(snapshot: CompetitionSnapshot): CompetitionR
       || publicationTime(a) - publicationTime(b) || a.roundId.localeCompare(b.roundId))
 }
 
-/** The reigning champion keeps its winning score while a new round runs. */
-export function currentChampionRound(snapshot: CompetitionSnapshot): CompetitionRoundSummary | null {
-  return publishedCompetitionRounds(snapshot)
-    .filter((round) => round.champion && round.promotionStatus === 'promoted')
-    .at(-1) ?? null
-}
-
 /** The champion's actual score on each published evaluation day. The daily
  * baseline is the defending champion run on that day's ICPs, so it is the
  * champion's score unless a winner was promoted that day. Pending and
  * superseded winners never replace the champion. Days without a published
  * score are left out and never become zero. A held day names its miner only
  * when the gateway names the defending champion; it is never guessed. */
-export function competitionChampionHistory(snapshot: CompetitionSnapshot): CompetitionScoreHistoryPoint[] {
-  // Multiple releases for one evaluation day use the latest published record.
-  const byDate = new Map(publishedCompetitionRounds(snapshot).map((round) => [round.evaluationDate as string, round]))
+export function competitionChampionSummary(snapshot: CompetitionSnapshot) {
+  const byDate = new Map<string, CompetitionRoundSummary>()
+  let championRound: CompetitionRoundSummary | null = null
+  for (const round of publishedCompetitionRounds(snapshot)) {
+    // A later release on the same day replaces the chart point, but only
+    // a promotion can replace the reigning champion.
+    if (round.champion && round.promotionStatus === 'promoted') championRound = round
+    byDate.set(round.evaluationDate as string, round)
+  }
+
   const points: CompetitionScoreHistoryPoint[] = []
   let lastPromotion: CompetitionParticipant | null = null
   for (const [evaluationDate, round] of byDate) {
@@ -603,7 +603,7 @@ export function competitionChampionHistory(snapshot: CompetitionSnapshot): Compe
       championNotRerun, roundId: round.roundId, promotionStatus: round.promotionStatus,
     })
   }
-  return points
+  return { round: championRound, history: points }
 }
 
 /** The current champion's most recent score: its winning score until it defends on a later day. */
