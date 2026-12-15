@@ -1,8 +1,22 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useVisiblePolling } from '@/lib/hooks/useVisiblePolling'
 import { RefreshCw } from 'lucide-react'
 import { cn } from '@/lib/utils'
+
+export function useAdminPolling(read: (signal: AbortSignal) => Promise<void>) {
+  const refresh = useVisiblePolling(read, 30_000)
+  useEffect(() => {
+    const handleAdminRefresh = (event: Event) => {
+      const { promises } = (event as CustomEvent<{ promises: Promise<unknown>[] }>).detail
+      promises.push(refresh())
+    }
+    window.addEventListener('subnet71-admin-refresh', handleAdminRefresh)
+    return () => window.removeEventListener('subnet71-admin-refresh', handleAdminRefresh)
+  }, [refresh])
+  return refresh
+}
 
 export function AdminRefreshButton() {
   const [isRefreshing, setIsRefreshing] = useState(false)

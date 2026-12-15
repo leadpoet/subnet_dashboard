@@ -259,21 +259,20 @@ try {
   const uiSource = await readFile(resolve('src/app/admin/_components/AdminMetagraph.tsx'), 'utf8')
   assert.doesNotMatch(uiSource, /EPOCH_REFRESH_INTERVAL_MS/)
   assert.match(uiSource, /Validator and epoch data refresh together every 30s/)
-  assert.match(uiSource, /const refreshFlight = useRef<SingleFlightState<void>>/)
-  assert.match(uiSource, /const refreshAll = useCallback\(\(\) =>/)
-  assert.match(uiSource, /runSingleFlight\(refreshFlight\.current,/)
-  assert.match(uiSource, /Promise\.all\(\[\s*fetchMetagraph\(\),\s*fetchEpochState\(\),\s*\]\)/)
+  const refreshSource = await readFile(resolve('src/app/admin/_components/AdminRefreshButton.tsx'), 'utf8')
+  assert.match(uiSource, /const refreshAll = useAdminPolling\(refresh\)/)
+  assert.match(uiSource, /Promise\.all\(\[\s*fetchMetagraph\(signal\),\s*fetchEpochState\(signal\),\s*\]\)/)
   assert.match(uiSource, /if \(metagraphFresh && epochFresh\) setLastRefreshAt\(Date\.now\(\)\)/)
   assert.match(uiSource, /Data refreshed \{lastRefreshAt/)
   assert.match(uiSource, /onClick=\{\(\) => void refreshAll\(\)\}/)
   assert.equal(
-    (uiSource.match(/addEventListener\('subnet71-admin-refresh'/g) ?? []).length,
+    (refreshSource.match(/addEventListener\('subnet71-admin-refresh'/g) ?? []).length,
     1,
     'validator and epoch data must share one admin-refresh listener',
   )
   assert.equal(
-    (uiSource.match(/METAGRAPH_REFRESH_INTERVAL_MS/g) ?? []).length,
-    2,
+    (refreshSource.match(/useVisiblePolling\(read, 30_000\)/g) ?? []).length,
+    1,
     'the coordinated data cycle must have exactly one 30-second timer',
   )
   assert.match(uiSource, /\/api\/admin\/subnet-epoch\?t=/)

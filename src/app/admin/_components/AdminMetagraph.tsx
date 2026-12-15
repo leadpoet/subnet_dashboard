@@ -16,14 +16,13 @@ import { shortHotkey } from '@/lib/admin-format'
 import { isValidatorRosterMember } from '@/lib/metagraph-validator-roster'
 import type { SubnetEpochSnapshot } from '@/lib/subnet-epoch'
 import { useVisiblePolling } from '@/lib/hooks/useVisiblePolling'
-import { runSingleFlight, type SingleFlightState } from '@/lib/single-flight'
+import { useAdminPolling } from './AdminRefreshButton'
 import { cn } from '@/lib/utils'
 import type { MetagraphData } from '@/lib/types'
 import { AdminWeightsAlerts } from './AdminWeightsAlerts'
 
 type AdminMetagraphPayload = MetagraphData & { cachedAt?: number }
 
-const METAGRAPH_REFRESH_INTERVAL_MS = 30_000
 const EPOCH_LAST_GOOD_MAX_AGE_MS = 5 * 60_000
 const ACTIVE_VALIDATOR_MAX_BLOCKS = 360
 const BLOCK_TIME_SECONDS = 12
@@ -245,10 +244,8 @@ function EpochSummary({
 }) {
   const [clockNow, setClockNow] = useState(() => Date.now())
 
-  useEffect(() => {
-    const interval = window.setInterval(() => setClockNow(Date.now()), 1000)
-    return () => window.clearInterval(interval)
-  }, [])
+  const tick = useCallback(() => setClockNow(Date.now()), [])
+  useVisiblePolling(tick, 1000, { enabled: epochState !== null })
 
   const epochObservedAt = epochState ? Date.parse(epochState.observedAt) : null
   const epochSnapshotAgeMs = epochObservedAt === null ? null : Math.max(0, clockNow - epochObservedAt)
@@ -264,14 +261,14 @@ function EpochSummary({
   const timeRemainingPercent = nextEpochSeconds === null || !displayedEpochState?.tempo
     ? undefined
     : (nextEpochSeconds / (displayedEpochState.tempo * BLOCK_TIME_SECONDS)) * 100
-  const epochObservedLabel = epochState
+  const epochObservedLabel = epochError && epochState
     ? new Date(epochState.observedAt).toLocaleTimeString([], {
         hour: '2-digit',
         minute: '2-digit',
         second: '2-digit',
       })
     : null
-  const epochAgeLabel = epochSnapshotAgeMs === null ? null : formatSnapshotAge(epochSnapshotAgeMs)
+  const epochAgeLabel = epochError && epochSnapshotAgeMs !== null ? formatSnapshotAge(epochSnapshotAgeMs) : null
   const epochErrorDetail = epochError?.replace(/[.\s]+$/, '')
 
   return (
@@ -354,24 +351,22 @@ export function AdminMetagraph() {
   const [loading, setLoading] = useState(true)
   const [epochLoading, setEpochLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
-  const [epochRefreshing, setEpochRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [epochError, setEpochError] = useState<string | null>(null)
   const [epochRefreshFailedAt, setEpochRefreshFailedAt] = useState<number | null>(null)
   const [lastRefreshAt, setLastRefreshAt] = useState<number | null>(null)
   const [consecutiveFailures, setConsecutiveFailures] = useState(0)
-  const refreshFlight = useRef<SingleFlightState<void>>({ current: null })
   const [search, setSearch] = useState('')
   const [detailsExpanded, setDetailsExpanded] = useState(false)
   const [sortKey, setSortKey] = useState<SortKey>('stake')
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc')
 
-  const fetchMetagraph = useCallback(async () => {
-    setRefreshing(true)
+  const fetchMetagraph = useCallback(async (signal: AbortSignal) => {
     try {
-      const response = await fetch(`/api/metagraph?t=${Date.now()}`, { cache: 'no-store' })
+      const response = await fetch(`/api/metagraph?t=${Date.now()}`, { signal, cache: 'no-store' })
       if (!response.ok) throw new Error(`Metagraph API returned ${response.status}`)
       const payload = await response.json() as AdminMetagraphPayload
+      if (signal.aborted) return false
       if (payload.error) throw new Error(payload.error)
       const unavailable = payload.currentBlock === null || payload.tempo === null || payload.subnetEpochIndex === null
       setConsecutiveFailures((count) => unavailable ? count + 1 : 0)
@@ -379,20 +374,20 @@ export function AdminMetagraph() {
       setError(null)
       return true
     } catch (fetchError) {
+      if (signal.aborted) return false
       setConsecutiveFailures((count) => count + 1)
       setError(fetchError instanceof Error ? fetchError.message : 'Failed to refresh the metagraph')
       return false
     } finally {
-      setLoading(false)
-      setRefreshing(false)
+      if (!signal.aborted) setLoading(false)
     }
   }, [])
 
-  const fetchEpochState = useCallback(async () => {
-    setEpochRefreshing(true)
+  const fetchEpochState = useCallback(async (signal: AbortSignal) => {
     try {
-      const response = await fetch(`/api/admin/subnet-epoch?t=${Date.now()}`, { cache: 'no-store' })
+      const response = await fetch(`/api/admin/subnet-epoch?t=${Date.now()}`, { signal, cache: 'no-store' })
       const payload = await response.json() as SubnetEpochPayload
+      if (signal.aborted) return false
       if (!response.ok || payload.error) {
         throw new Error(payload.error || `Subnet epoch API returned ${response.status}`)
       }
@@ -418,33 +413,26 @@ export function AdminMetagraph() {
         return true
       }
     } catch (fetchError) {
+      if (signal.aborted) return false
       setEpochError(fetchError instanceof Error ? fetchError.message : 'Failed to read the live subnet epoch')
       setEpochRefreshFailedAt((failedAt) => failedAt ?? Date.now())
       return false
     } finally {
-      setEpochLoading(false)
-      setEpochRefreshing(false)
+      if (!signal.aborted) setEpochLoading(false)
     }
   }, [])
 
-  const refreshAll = useCallback(() => runSingleFlight(refreshFlight.current, async () => {
+  const refresh = useCallback(async (signal: AbortSignal) => {
+    setRefreshing(true)
     const [metagraphFresh, epochFresh] = await Promise.all([
-      fetchMetagraph(),
-      fetchEpochState(),
+      fetchMetagraph(signal),
+      fetchEpochState(signal),
     ])
+    if (signal.aborted) return
+    setRefreshing(false)
     if (metagraphFresh && epochFresh) setLastRefreshAt(Date.now())
-  }), [fetchEpochState, fetchMetagraph])
-
-  useVisiblePolling(refreshAll, METAGRAPH_REFRESH_INTERVAL_MS)
-
-  useEffect(() => {
-    const handleAdminRefresh = (event: Event) => {
-      const detail = (event as CustomEvent<{ promises: Promise<unknown>[] }>).detail
-      detail.promises.push(refreshAll())
-    }
-    window.addEventListener('subnet71-admin-refresh', handleAdminRefresh)
-    return () => window.removeEventListener('subnet71-admin-refresh', handleAdminRefresh)
-  }, [refreshAll])
+  }, [fetchEpochState, fetchMetagraph])
+  const refreshAll = useAdminPolling(refresh)
 
   const rows = useMemo(() => validatorRows(data), [data])
   const visibleRows = useMemo(() => {
@@ -514,11 +502,11 @@ export function AdminMetagraph() {
             <button
               type="button"
               onClick={() => void refreshAll()}
-              disabled={refreshing || epochRefreshing}
+              disabled={refreshing}
               className="inline-flex h-8 items-center gap-2 rounded-lg border px-2.5 text-[11px] transition-colors hover:text-gold disabled:opacity-60"
               style={{ borderColor: 'var(--surface-border)', background: 'var(--surface)', color: 'var(--text-secondary)' }}
             >
-              <RefreshCw className={cn('h-3.5 w-3.5', refreshing || epochRefreshing ? 'animate-spin' : '')} />
+              <RefreshCw className={cn('h-3.5 w-3.5', refreshing ? 'animate-spin' : '')} />
               Refresh now
             </button>
           </div>

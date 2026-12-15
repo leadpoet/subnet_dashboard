@@ -1,15 +1,17 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 
 /** Coalesce refreshes of the same target. A new page can start immediately. */
 export function useVisiblePolling(
-  poll: (signal: AbortSignal) => Promise<void>,
+  poll: (signal: AbortSignal) => Promise<void> | void,
   intervalMs: number,
   { enabled = true }: { enabled?: boolean } = {},
 ) {
   // Survives effect cleanup when a kept-mounted panel is briefly deactivated.
   const inFlight = useRef<{ poll: typeof poll; request: Promise<void> } | null>(null)
+
+  const refreshNow = useRef<(() => Promise<void>) | null>(null)
 
   useEffect(() => {
     if (!enabled) return
@@ -50,13 +52,19 @@ export function useVisiblePolling(
       }
     }
 
+    // A manual request can join the current read. Resuming a hidden tab still
+    // needs a fresh read after any request started before it went into hiding.
+    refreshNow.current = () => inFlight.current?.poll === poll ? inFlight.current.request : refresh()
     document.addEventListener('visibilitychange', refresh)
     void refresh()
 
     return () => {
+      refreshNow.current = null
       controller.abort()
       window.clearTimeout(timer)
       document.removeEventListener('visibilitychange', refresh)
     }
   }, [enabled, intervalMs, poll])
+
+  return useCallback(() => refreshNow.current?.() ?? Promise.resolve(), [])
 }
