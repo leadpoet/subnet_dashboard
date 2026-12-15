@@ -178,10 +178,28 @@ try {
   assert.match(markup(), /"2 running"/)
   assert.match(markup(), /"Closed"/)
   assert.doesNotMatch(markup(), /Last confirmed/)
+  // A response finishing after the user leaves Collection must not replace confirmed counts.
+  const lateStatus = deferred()
+  let statusSignal
+  respond = (url, { signal }) => {
+    if (url.endsWith('/status')) {
+      statusSignal = signal
+      return lateStatus.promise
+    }
+    return Response.json({ miners: [], next: null })
+  }
+  await advance(60_000)
   await act(async () => { renderer.update(React.createElement(CollectionLab, { active: false })) })
+  assert.equal(statusSignal?.aborted, true, 'leaving Collection cancels its status read')
+  await act(async () => { lateStatus.resolve(Response.json({ ...collection, verified_runs: 999 })) })
+  assert.match(markup(), /"14"/)
+  assert.doesNotMatch(markup(), /"999"|Last confirmed/)
   const beforeFAQ = calls.length
   await advance(60_000)
   assert.equal(calls.length, beforeFAQ)
+  respond = () => Response.json({ ...collection, verified_runs: 15 })
+  await act(async () => { renderer.update(React.createElement(CollectionLab, { active: true })) })
+  assert.match(markup(), /"15"/)
   await unmount()
 
   // The chart and table use the same confirmed epoch across pages. Lifetime quotes stay in USD.
@@ -192,6 +210,29 @@ try {
   const payout = { status: 'confirmed', epoch: 26641, closed_at: '2026-11-27T03:23:00Z',
     shares: { [keyA]: 0.034189177771396025, [keyB]: 0.0037987484488270847 } }
   let feed = { miners: [record], next: keyA, latest_payout: payout }
+
+  // A status retry must not reset the miner table or create a second poll timer.
+  respond = url => url.endsWith('/miners') ? Response.json(feed) : new Response(null, { status: 503 })
+  await act(async () => { renderer = TestRenderer.create(React.createElement(CollectionLab), rendererOptions) })
+  const retryStatus = () => renderer.root.findAllByType('button').find(b => b.children.includes('Retry status'))
+  assert.ok(retryStatus(), 'a failed status read needs an immediate retry')
+  const savedRows = renderer.root.findByType('tbody').props.children
+  const retryResponse = deferred()
+  respond = () => retryResponse.promise
+  await act(async () => { retryStatus().props.onClick() })
+  assert.equal(count('/status'), 2)
+  assert.equal(count('/miners'), 1)
+  assert.match(markup(), /Retrying/)
+  assert.ok(renderer.root.findAllByType('button').some(b => b.children.includes('Retrying…') && b.props.disabled))
+  await act(async () => { retryResponse.resolve(Response.json(collection)) })
+  assert.match(markup(), /"14"/)
+  assert.doesNotMatch(markup(), /Live status is temporarily unavailable|Retrying/)
+  assert.equal(renderer.root.findByType('tbody').props.children, savedRows)
+  respond = url => Response.json(url.endsWith('/miners') ? feed : collection)
+  await advance(60_000)
+  assert.equal(count('/status'), 3)
+  await unmount()
+
   respond = url => {
     if (url.endsWith('/status')) return Response.json(collection)
     if (url.endsWith('?after=' + keyA)) return Response.json({ miners: [{ ...record, hotkey: keyB, last_funded_at: null,
