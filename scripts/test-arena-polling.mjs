@@ -65,7 +65,7 @@ function load(path, extra = '') {
   modules.set(path, module.exports)
   return module.exports
 }
-const { ArenaArchive, ChampionSummary, CopyableHotkey, RoundWorkspace, CompetitionHistory, CompetitionSelect } = load('src/components/dashboard/ArenaArchive.tsx', '\nexport { ChampionSummary, CopyableHotkey, RoundWorkspace, CompetitionHistory, CompetitionSelect };')
+const { ArenaArchive, ChampionSummary, CopyableHotkey, IcpList, RoundWorkspace, CompetitionHistory, CompetitionSelect } = load('src/components/dashboard/ArenaArchive.tsx', '\nexport { ChampionSummary, CopyableHotkey, IcpList, RoundWorkspace, CompetitionHistory, CompetitionSelect };')
 const { CollectionLab } = load('src/components/dashboard/CollectionLab.tsx')
 const { DashboardClient } = load('src/components/dashboard/DashboardClient.tsx')
 const homeHtml = renderToStaticMarkup(React.createElement(DashboardClient))
@@ -853,6 +853,8 @@ try {
   await act(async () => { renderer = TestRenderer.create(React.createElement(RoundWorkspace, { round: normalizedRound, active: true }), rendererOptions) })
   const sourceButton = (label) => renderer.root.findAllByType('button').find((button) => button.props.children === label)
   await act(async () => { renderer.root.findAllByType('button').find((button) => button.props.title === 'baseline').props.onClick() })
+  const icpProps = () => renderer.root.findByType(IcpList).props
+  const firstIcps = icpProps()
   await act(async () => { sourceButton('View source').props.onClick() })
   assert.match(markup(), /Released source is temporarily unavailable/)
   assert.ok(sourceButton('Retry source'), 'a failed source request must offer an immediate retry')
@@ -867,7 +869,9 @@ try {
   await act(async () => { renderer.root.findAllByType(CompetitionSelect).find((select) => select.props.label === 'Source file').props.onChange('README.md') })
   assert.match(markup(), /source readme/)
   assert.doesNotMatch(markup(), /recovered source|Released source is temporarily unavailable/)
+  assert.ok(icpProps() === firstIcps, 'source requests and file selection should leave the score report alone')
   await advance(60_000)
+  assert.ok(icpProps() !== firstIcps, 'an updated benchmark should reach the visible report')
   assert.match(markup(), /source readme/, 'refreshing a released submission keeps the selected file')
   assert.equal(sourceAttempts, 3, 'polling does not download source again')
   const clearFilters = () => sourceButton('Clear filters')
