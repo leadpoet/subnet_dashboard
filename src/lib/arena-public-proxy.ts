@@ -27,6 +27,25 @@ export async function fetchPublicArenaJson(
   return { body, status: response.status }
 }
 
+// Each gateway read returns fresh JSON. Only the archive list views skip the
+// per-participant cost breakdown, which their display models never read.
+export function archiveList(body: unknown) {
+  const data = body as Record<string, unknown> | null
+  if (!data) return body
+
+  const rounds = Array.isArray(data.rounds) ? data.rounds : []
+  for (const round of [data.open_round, data.latest_round, data.latest_completed_round, ...rounds]) {
+    omitCostSummary(round?.baseline)
+    omitCostSummary(round?.champion)
+  }
+  if (Array.isArray(data.submissions)) data.submissions.forEach(omitCostSummary)
+  return body
+}
+
+function omitCostSummary(row: unknown) {
+  if (row && typeof row === 'object' && 'cost_summary' in row) delete row.cost_summary
+}
+
 export async function proxyPublicArenaJson(
   path: string,
   timeoutMs?: number,

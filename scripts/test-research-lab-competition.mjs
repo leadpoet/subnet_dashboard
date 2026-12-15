@@ -1406,31 +1406,66 @@ try {
   const proxySource = await readFile(resolve('src/lib/arena-public-proxy.ts'), 'utf8')
   assert.match(submissionsRouteSource, /fetchPublicArenaJson/)
   assert.doesNotMatch(submissionsRouteSource, /response\.clone\(\)\.json\(\)/)
-  async function projectSubmissions(detail = credentialFixture.failed_result, detailStatus = 200, input = credentialFixture.submissions, expectedCalls = 2, expectedStatus = 200) {
-    const calls = []
+  function loadArenaRoute(source, fetch, signal = AbortSignal) {
     const proxyModule = { exports: {} }
     vm.runInNewContext(ts.transpileModule(proxySource, {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
     }).outputText, {
-      module: proxyModule, exports: proxyModule.exports, require, process: { env: {} }, AbortSignal,
-      fetch: async (url, options) => {
-        calls.push(url)
-        assert.equal(options.cache, 'no-store')
-        assert.equal(options.method ?? 'GET', 'GET', 'status lookup must be read-only')
-        return url.endsWith('/submissions')
-          ? Response.json(input)
-          : Response.json(detail, { status: detailStatus })
-      },
+      module: proxyModule, exports: proxyModule.exports, require, process: { env: {} }, AbortSignal: signal, fetch,
     })
     const routeModule = { exports: {} }
-    vm.runInNewContext(ts.transpileModule(submissionsRouteSource, {
+    vm.runInNewContext(ts.transpileModule(source, {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
     }).outputText, {
-      module: routeModule, exports: routeModule.exports,
+      module: routeModule, exports: routeModule.exports, URL, URLSearchParams,
       require: (name) => name === '@/lib/arena-public-proxy' ? proxyModule.exports
         : name === '@/lib/research-lab-competition' ? { normalizeCompetitionSubmissions } : require(name),
     })
-    const response = await routeModule.exports.GET(null, { params: Promise.resolve({ roundId: credentialFixture.submissions.round_id }) })
+    return routeModule.exports.GET
+  }
+
+  const participant = { ...published.baseline, cost_summary: { total: 42 } }
+  const fullRound = { ...published, baseline: participant, champion: participant }
+  const shortRound = { ...published, champion: published.baseline }
+  const references = (round) => ({ open_round: round, latest_round: round, latest_completed_round: round, rounds: [round] })
+  const historyPage = (round) => ({ rounds: [round], submissions: [round.baseline], next_cursor: 'next' })
+  const roundId = credentialFixture.submissions.round_id
+  for (const [route, path, full, compact] of [
+    ['competition', 'competition', references(fullRound), references(shortRound)],
+    ['history', 'history?limit=25&hotkey=Miner&cursor=next', historyPage(fullRound), historyPage(shortRound)],
+    ['rounds/[roundId]/submissions', `rounds/${roundId}/submissions`,
+      { round_id: roundId, submissions: [participant] }, { round_id: roundId, submissions: [published.baseline] }],
+  ]) {
+    const source = await readFile(resolve(`src/app/api/research-lab/${route}/route.ts`), 'utf8')
+    const calls = []
+    let status = 200
+    const get = loadArenaRoute(source, async url => {
+      calls.push(url)
+      return Response.json(full, { status })
+    })
+    for (const [view, code, expected] of [[false, 200, full], [true, 200, compact], [true, 403, full]]) {
+      status = code
+      const url = new URL(path, 'https://dashboard.test/api/research-lab/')
+      if (view) url.searchParams.set('view', 'archive')
+      const response = await get(new Request(url), { params: Promise.resolve({ roundId }) })
+      assert.equal(response.status, code)
+      assert.equal(response.headers.get('cache-control'), 'no-store, max-age=0, must-revalidate')
+      assert.deepEqual(calls.splice(0), [`https://gateway.subnet71.com/arena/v1/${path}`])
+      assert.deepEqual(await response.json(), expected, route)
+    }
+  }
+
+  async function projectSubmissions(detail = credentialFixture.failed_result, detailStatus = 200, input = credentialFixture.submissions, expectedCalls = 2, expectedStatus = 200) {
+    const calls = []
+    const get = loadArenaRoute(submissionsRouteSource, async (url, options) => {
+      calls.push(url)
+      assert.equal(options.cache, 'no-store')
+      assert.equal(options.method ?? 'GET', 'GET', 'status lookup must be read-only')
+      return url.endsWith('/submissions')
+        ? Response.json(input)
+        : Response.json(detail, { status: detailStatus })
+    })
+    const response = await get(new Request('https://dashboard.test/submissions'), { params: Promise.resolve({ roundId }) })
     assert.equal(response.status, expectedStatus)
     assert.equal(response.headers.get('cache-control'), 'no-store, max-age=0, must-revalidate')
     assert.deepEqual(calls, [
@@ -1441,22 +1476,10 @@ try {
   }
   const resultRouteSource = await readFile(resolve('src/app/api/research-lab/rounds/[roundId]/results/[submissionId]/route.ts'), 'utf8')
   const resultDeadlines = []
-  const resultProxyModule = { exports: {} }
-  vm.runInNewContext(ts.transpileModule(proxySource, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText, {
-    module: resultProxyModule, exports: resultProxyModule.exports, require, process: { env: {} },
-    AbortSignal: { timeout: (ms) => { resultDeadlines.push(ms); return undefined } },
-    fetch: async () => Response.json({ ok: true }),
+  const getResult = loadArenaRoute(resultRouteSource, async () => Response.json({ ok: true }), {
+    timeout: (ms) => { resultDeadlines.push(ms); return undefined },
   })
-  const resultRouteModule = { exports: {} }
-  vm.runInNewContext(ts.transpileModule(resultRouteSource, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText, {
-    module: resultRouteModule, exports: resultRouteModule.exports,
-    require: (name) => name === '@/lib/arena-public-proxy' ? resultProxyModule.exports : require(name),
-  })
-  assert.equal((await resultRouteModule.exports.GET(null, { params: Promise.resolve({ roundId: 'arena-2026-11-09', submissionId: 'sub-a' }) })).status, 200)
+  assert.equal((await getResult(null, { params: Promise.resolve({ roundId: 'arena-2026-11-09', submissionId: 'sub-a' }) })).status, 200)
   assert.ok(resultDeadlines[0] >= 15_000, 'a full result must outlast the 5-11 s the gateway took on Nov 9, 2026')
   const detailedFailures = {
     ...credentialFixture.submissions,

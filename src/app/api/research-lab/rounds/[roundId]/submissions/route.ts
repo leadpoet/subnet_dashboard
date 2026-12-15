@@ -1,10 +1,10 @@
-import { fetchPublicArenaJson, invalidPublicArenaId, NO_STORE_HEADERS, publicArenaId } from '@/lib/arena-public-proxy'
+import { archiveList, fetchPublicArenaJson, invalidPublicArenaId, NO_STORE_HEADERS, publicArenaId } from '@/lib/arena-public-proxy'
 import { normalizeCompetitionSubmissions } from '@/lib/research-lab-competition'
 import { NextResponse } from 'next/server'
 
 export const dynamic = 'force-dynamic'
 
-export async function GET(_request: Request, context: { params: Promise<{ roundId: string }> }) {
+export async function GET(request: Request, context: { params: Promise<{ roundId: string }> }) {
   const roundId = publicArenaId((await context.params).roundId)
   if (!roundId) return invalidPublicArenaId('round')
   try {
@@ -36,6 +36,7 @@ export async function GET(_request: Request, context: { params: Promise<{ roundI
         submission.failure_reason = 'credential_error'
       }
     }))
+    if (new URL(request.url).searchParams.get('view') === 'archive') archiveList(body)
     return NextResponse.json(body, { status, headers: NO_STORE_HEADERS })
   } catch {
     return NextResponse.json({ error: 'Arena is temporarily unavailable.' }, { status: 502, headers: NO_STORE_HEADERS })

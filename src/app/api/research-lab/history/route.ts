@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { proxyPublicArenaJson } from '@/lib/arena-public-proxy'
+import { archiveList, proxyPublicArenaJson } from '@/lib/arena-public-proxy'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,5 +19,5 @@ export async function GET(request: Request) {
   const query = new URLSearchParams({ limit: '25', hotkey })
   if (day) query.set('day', day)
   if (cursor) query.set('cursor', cursor)
-  return proxyPublicArenaJson(`/arena/v1/history?${query}`, HISTORY_TIMEOUT_MS)
+  return proxyPublicArenaJson(`/arena/v1/history?${query}`, HISTORY_TIMEOUT_MS, params.get('view') === 'archive' ? archiveList : undefined)
 }

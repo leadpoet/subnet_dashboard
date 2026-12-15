@@ -125,7 +125,7 @@ export function ArenaArchive({ active = true }: { active?: boolean } = {}) {
 
   const fetchData = useCallback(async (signal: AbortSignal) => {
     try {
-      const response = await fetchJson('/api/research-lab/competition', signal)
+      const response = await fetchJson('/api/research-lab/competition?view=archive', signal)
       if (signal.aborted) return
       const next = prepareArchive(response)
       setCompetition(next)
@@ -867,7 +867,7 @@ function HistoryResults({ active, target, onNavigate }: {
   const error = loading ? null : settled.error
 
   const refresh = useCallback(async (signal: AbortSignal) => {
-    const query = new URLSearchParams({ hotkey: target.hotkey })
+    const query = new URLSearchParams({ view: 'archive', hotkey: target.hotkey })
     const cursor = target.cursors.at(-1)
     if (cursor) query.set('cursor', cursor)
     if (target.day) query.set('day', target.day)
@@ -1136,7 +1136,7 @@ function fetchRoundSubmissions(roundId: string) {
   const pending = pendingSubmissions.get(roundId)
   if (pending) return pending
 
-  const request = fetchReleasedJson(`/api/research-lab/rounds/${encodeURIComponent(roundId)}/submissions`)
+  const request = fetchReleasedJson(`/api/research-lab/rounds/${encodeURIComponent(roundId)}/submissions?view=archive`)
     .then((submissionResponse) => submissionResponse.state === 'available'
       ? normalizeCompetitionSubmissions(submissionResponse.body)
       : null)
