@@ -15,11 +15,11 @@ const spaceGrotesk = Space_Grotesk({
   display: "swap",
 });
 
-// Monospace for all data, labels, hashes, eyebrows, and metadata.
+// Only the regular weight is used for identifiers and numeric data.
 const ibmPlexMono = IBM_Plex_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
-  weight: ["400", "500"],
+  weight: "400",
   display: "swap",
 });
 
