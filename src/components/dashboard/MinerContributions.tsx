@@ -21,12 +21,11 @@ export function MinerContributions({ active }: { active: boolean }) {
   // Keep the table, payout and page number together until the target page succeeds.
   const [target, setTarget] = useState<(string | null)[]>([null])
   const [result, setResult] = useState<{ cursors: typeof target; page: MinerPage } | null>(null)
-  const [failedTarget, setFailedTarget] = useState<typeof target | null>(null)
+  const [settled, setSettled] = useState<{ target: typeof target; failed: boolean } | null>(null)
   const pages = result?.cursors ?? target
   const page = result?.page
-  const failed = failedTarget === target
-  // A retry has a new target even if its cursor is the same. Automatic polls reuse it.
-  const loading = pages !== target && !failed
+  const failed = settled?.target === target && settled.failed
+  const loading = Boolean(page) && settled?.target !== target
   const hasPages = pages.length > 1 || Boolean(page?.next)
   const payout = page?.latest_payout
   const refresh = useCallback(async (signal: AbortSignal) => {
@@ -39,12 +38,17 @@ export function MinerContributions({ active }: { active: boolean }) {
       if (signal.aborted) return
       if (!isMinerPage(data)) throw new Error('Invalid contributions')
       setResult({ cursors: target, page: data })
-      setFailedTarget(null)
+      setSettled({ target, failed: false })
     } catch {
-      if (!signal.aborted) setFailedTarget(target)
+      if (!signal.aborted) setSettled({ target, failed: true })
     }
   }, [target])
-  useVisiblePolling(refresh, 60_000, { enabled: active })
+  const refreshNow = useVisiblePolling(refresh, 60_000, { enabled: active })
+
+  function retry() {
+    setSettled(null)
+    void refreshNow()
+  }
 
   return <section aria-labelledby="miner-contributions" className="mt-12 border-t border-[var(--line)] pt-8 md:mt-16 md:pt-10">
     <h2 id="miner-contributions" className="font-display text-2xl font-medium tracking-[-0.04em] text-[var(--white)] md:text-3xl">Miner contributions</h2>
@@ -79,7 +83,7 @@ export function MinerContributions({ active }: { active: boolean }) {
         {loading && <>Loading page {target.length}…</>}
         {failed && <>
           {pages.length !== target.length ? 'Page unavailable. Showing the last confirmed rows.' : page ? 'Refresh unavailable. Showing the last confirmed rows.' : null}
-          {' '}<button type="button" className="underline" onClick={() => setTarget([...target])}>Retry</button>
+          {' '}<button type="button" className="underline" onClick={retry}>Retry</button>
         </>}
       </p>
       {hasPages && <nav aria-label="Miner pages" className="flex shrink-0 items-center gap-4 text-sm text-[var(--platinum)]">

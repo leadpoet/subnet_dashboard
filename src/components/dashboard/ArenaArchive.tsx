@@ -832,13 +832,13 @@ function HistoryResults({ active, target, onNavigate }: {
   target: HistoryTarget
   onNavigate: (cursors: string[]) => void
 }) {
-  const [result, setResult] = useState<{ target: HistoryTarget; data: CompetitionHistoryPage } | null>(null)
-  const [failure, setFailure] = useState<{ target: HistoryTarget; message: string } | null>(null)
+  const [result, setResult] = useState<{ cursors: string[]; data: CompetitionHistoryPage } | null>(null)
+  const [settled, setSettled] = useState<{ target: HistoryTarget; error?: string } | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   const history = result?.data
-  const cursors = result?.target.cursors ?? []
-  const error = failure?.target === target ? failure.message : null
-  const loading = !error && result?.target !== target
+  const cursors = result?.cursors ?? []
+  const loading = settled?.target !== target
+  const error = loading ? null : settled.error
 
   const refresh = useCallback(async (signal: AbortSignal) => {
     const query = new URLSearchParams({ hotkey: target.hotkey })
@@ -850,16 +850,21 @@ function HistoryResults({ active, target, onNavigate }: {
       if (signal.aborted) return
       const data = normalizeCompetitionHistory(response)
       if (!data) throw new Error('History data is unavailable.')
-      setResult({ target, data })
-      setFailure(null)
+      setResult({ cursors: target.cursors, data })
+      setSettled({ target })
     } catch (error) {
-      if (!signal.aborted) setFailure({ target, message: errorMessage(error, 'History is temporarily unavailable.') })
+      if (!signal.aborted) setSettled({ target, error: errorMessage(error, 'History is temporarily unavailable.') })
     }
   }, [target])
-  useVisiblePolling(refresh, 300_000, { enabled: active })
+  const refreshNow = useVisiblePolling(refresh, 300_000, { enabled: active })
+
+  function retry() {
+    setSettled(null)
+    void refreshNow()
+  }
 
   return <>
-    {error && <div role="status" className="mb-3"><InlineNotice>{error} {history && 'Showing the last available history.'} <button type="button" className="underline" onClick={() => onNavigate(target.cursors)}>Retry</button></InlineNotice></div>}
+    {error && <div role="status" className="mb-3"><InlineNotice>{error} {history && 'Showing the last available history.'} <button type="button" className="underline" onClick={retry}>Retry</button></InlineNotice></div>}
     {!history ? (loading ? <SubmissionRowsLoading /> : null) : history.entries.length ? (
       <div className="overflow-x-auto rounded-lg border border-[var(--line)]">
         <table className="w-full table-fixed text-left">
