@@ -22,8 +22,6 @@ import { cn } from '@/lib/utils'
 import type { MetagraphData } from '@/lib/types'
 import { AdminWeightsAlerts } from './AdminWeightsAlerts'
 
-type AdminMetagraphPayload = MetagraphData & { cachedAt?: number }
-
 const EPOCH_LAST_GOOD_MAX_AGE_MS = 5 * 60_000
 const ACTIVE_VALIDATOR_MAX_BLOCKS = 360
 const BLOCK_TIME_SECONDS = 12
@@ -69,7 +67,7 @@ interface ValidatorRow {
   rank: number
 }
 
-function validatorRows(data: AdminMetagraphPayload | null): ValidatorRow[] {
+function validatorRows(data: MetagraphData | null): ValidatorRow[] {
   if (!data) return []
 
   return Object.entries(data.hotkeyToUid)
@@ -200,20 +198,16 @@ function CopyKey({ value, label }: { value: string; label: string }) {
 
 function EpochSummary({
   epochState,
-  epochLoading,
   epochError,
   epochRefreshFailedAt,
-  loading,
   freshnessAvailable,
   activeValidatorCount,
   validatorCount,
   burnRate,
 }: {
   epochState: SubnetEpochSnapshot | null
-  epochLoading: boolean
   epochError: string | null
   epochRefreshFailedAt: number | null
-  loading: boolean
   freshnessAvailable: boolean
   activeValidatorCount: number
   validatorCount: number
@@ -253,28 +247,28 @@ function EpochSummary({
       <div className="grid gap-2 p-3 md:grid-cols-2 xl:grid-cols-5">
         <SummaryCard
           label="Epoch Blocks Remaining"
-          value={epochLoading || displayedEpochState === null ? '—' : `${formatAmount(displayedEpochState.blocksRemaining, 0)} remaining`}
+          value={displayedEpochState === null ? '—' : `${formatAmount(displayedEpochState.blocksRemaining, 0)} remaining`}
           detail={displayedEpochState ? `${formatAmount(displayedEpochState.blocksElapsed, 0)} elapsed` : undefined}
           progress={timeRemainingPercent}
         />
         <SummaryCard
           label="Time Until Next Epoch"
-          value={epochLoading || nextEpochSeconds === null ? '—' : formatEpochMinutes(nextEpochSeconds)}
+          value={nextEpochSeconds === null ? '—' : formatEpochMinutes(nextEpochSeconds)}
           progress={timeRemainingPercent}
         />
         <SummaryCard
           label="Official SN71 Epoch"
-          value={epochLoading || displayedEpochState === null ? '—' : formatAmount(displayedEpochState.subnetEpochIndex, 0)}
+          value={displayedEpochState === null ? '—' : formatAmount(displayedEpochState.subnetEpochIndex, 0)}
           detail={displayedEpochState ? `SubnetEpochIndex · best block ${formatAmount(displayedEpochState.currentBlock, 0)}` : undefined}
         />
         <SummaryCard
           label="Active validators"
-          value={loading || !freshnessAvailable ? '—' : `${formatAmount(activeValidatorCount, 0)}/${formatAmount(validatorCount, 0)}`}
+          value={!freshnessAvailable ? '—' : `${formatAmount(activeValidatorCount, 0)}/${formatAmount(validatorCount, 0)}`}
           detail={`Weight updated < ${ACTIVE_VALIDATOR_MAX_BLOCKS} blocks ago`}
         />
         <SummaryCard
           label="Burn Percentage"
-          value={loading || burnRate === undefined ? '—' : `${formatAmount(burnRate * 100, 1)}%`}
+          value={burnRate === undefined ? '—' : `${formatAmount(burnRate * 100, 1)}%`}
           detail="UID 0 incentive allocation"
         />
       </div>
@@ -323,10 +317,8 @@ function SortButton({
 }
 
 export function AdminMetagraph() {
-  const [data, setData] = useState<AdminMetagraphPayload | null>(null)
+  const [data, setData] = useState<MetagraphData | null>(null)
   const [epochState, setEpochState] = useState<SubnetEpochSnapshot | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [epochLoading, setEpochLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [epochError, setEpochError] = useState<string | null>(null)
@@ -342,7 +334,7 @@ export function AdminMetagraph() {
     try {
       const response = await fetch(`/api/metagraph?t=${Date.now()}`, { signal, cache: 'no-store' })
       if (!response.ok) throw new Error(`Metagraph API returned ${response.status}`)
-      const payload = await response.json() as AdminMetagraphPayload
+      const payload = await response.json() as MetagraphData
       if (signal.aborted) return false
       if (payload.error) throw new Error(payload.error)
       const unavailable = payload.currentBlock === null || payload.tempo === null || payload.subnetEpochIndex === null
@@ -355,8 +347,6 @@ export function AdminMetagraph() {
       setConsecutiveFailures((count) => count + 1)
       setError(fetchError instanceof Error ? fetchError.message : 'Failed to refresh the metagraph')
       return false
-    } finally {
-      if (!signal.aborted) setLoading(false)
     }
   }, [])
 
@@ -394,8 +384,6 @@ export function AdminMetagraph() {
       setEpochError(fetchError instanceof Error ? fetchError.message : 'Failed to read the live subnet epoch')
       setEpochRefreshFailedAt((failedAt) => failedAt ?? Date.now())
       return false
-    } finally {
-      if (!signal.aborted) setEpochLoading(false)
     }
   }, [])
 
@@ -414,19 +402,25 @@ export function AdminMetagraph() {
   const rows = useMemo(() => validatorRows(data), [data])
   const visibleRows = useMemo(() => {
     const query = search.trim().toLowerCase()
-    return rows
-      .filter((row) => !query || [row.name, row.hotkey, row.coldkey, String(row.uid), row.axon ?? '']
-        .some((value) => value.toLowerCase().includes(query)))
-      .sort((a, b) => {
-        const left = numericValue(a, sortKey)
-        const right = numericValue(b, sortKey)
-        const result = typeof left === 'string' && typeof right === 'string'
-          ? left.localeCompare(right)
-          : Number(left) - Number(right)
-        return sortDirection === 'asc' ? result : -result
-      })
-  }, [rows, search, sortDirection, sortKey])
+    if (!detailsExpanded && !query) return rows
+    const matches = rows.filter((row) => !query || [row.name, row.hotkey, row.coldkey, String(row.uid), row.axon ?? '']
+      .some((value) => value.toLowerCase().includes(query)))
+    if (!detailsExpanded) return matches
+    return matches.sort((a, b) => {
+      const left = numericValue(a, sortKey)
+      const right = numericValue(b, sortKey)
+      const result = typeof left === 'string' && typeof right === 'string'
+        ? left.localeCompare(right)
+        : Number(left) - Number(right)
+      return sortDirection === 'asc' ? result : -result
+    })
+  }, [rows, search, sortDirection, sortKey, detailsExpanded])
 
+  const loading = data === null && error === null
+  const validatorCount = rows.length === 1 ? '1 validator' : `${rows.length} validators`
+  let validatorLabel = validatorCount
+  if (!data) validatorLabel = loading ? 'Loading validators…' : 'Validator count unavailable'
+  else if (visibleRows.length !== rows.length) validatorLabel = `${visibleRows.length} of ${validatorCount}`
   const freshnessAvailable = data?.currentBlock !== null && data?.currentBlock !== undefined
   const activeRows = rows.filter((row) => row.updated !== null && row.updated < ACTIVE_VALIDATOR_MAX_BLOCKS)
   const burnRate = rows.find((row) => row.uid === 0)?.incentive
@@ -491,10 +485,8 @@ export function AdminMetagraph() {
 
         <EpochSummary
           epochState={epochState}
-          epochLoading={epochLoading}
           epochError={epochError}
           epochRefreshFailedAt={epochRefreshFailedAt}
-          loading={loading}
           freshnessAvailable={freshnessAvailable}
           activeValidatorCount={activeRows.length}
           validatorCount={rows.length}
@@ -503,25 +495,26 @@ export function AdminMetagraph() {
 
         {error && (
           <div className="mx-3 mb-3 rounded-lg border border-burgundy-soft bg-burgundy-soft px-3 py-2 text-xs text-burgundy">
-            Refresh failed: {error}. Showing the last successful snapshot when available.
+            Refresh failed: {error}.{data && ' Showing the last successful snapshot.'}
           </div>
         )}
 
         <div className="border-t" style={{ borderColor: 'var(--surface-border)' }}>
           <div className="flex flex-col gap-2 border-b px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between" style={{ borderColor: 'var(--surface-border)' }}>
             <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-              {visibleRows.length === rows.length ? `${rows.length} validators` : `${visibleRows.length} of ${rows.length} validators`}
+              {validatorLabel}
             </div>
             <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
               {detailsExpanded && (
                 <label className="relative block w-full sm:w-80">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2" style={{ color: 'var(--text-tertiary)' }} />
                   <input
+                    type="search"
+                    aria-label="Search validators"
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
                     placeholder="Search name, UID, key, or axon"
-                    className="h-8 w-full rounded-lg border bg-transparent pl-9 pr-3 text-xs outline-none transition-colors focus:border-gold-strong"
-                    style={{ borderColor: 'var(--surface-border-strong)', color: 'var(--text-primary)' }}
+                    className="h-8 w-full rounded-lg border border-[var(--surface-border-strong)] bg-transparent pl-9 pr-3 text-xs text-[var(--text-primary)] outline-none transition-colors focus-visible:border-[var(--platinum)] focus-visible:ring-1 focus-visible:ring-[var(--platinum)]"
                   />
                 </label>
               )}
@@ -598,7 +591,7 @@ export function AdminMetagraph() {
               </tbody>
             </table>
 
-            {!loading && visibleRows.length === 0 && (
+            {data && visibleRows.length === 0 && (
               <div className="px-6 py-16 text-center text-sm" style={{ color: 'var(--text-secondary)' }}>
                 {rows.length === 0 ? 'No active validators were returned by the latest metagraph.' : 'No validators match this search.'}
               </div>

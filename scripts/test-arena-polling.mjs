@@ -1153,6 +1153,28 @@ try {
   // Exercise the actual event and all three reads, including a manual refresh during a poll.
   const { AdminMetagraph } = load('src/app/admin/_components/AdminMetagraph.tsx')
   const { AdminRefreshButton } = load('src/app/admin/_components/AdminRefreshButton.tsx')
+
+  const validatorToggle = () => renderer.root.findByProps({ 'aria-controls': 'metagraph-validator-details' })
+  const firstGraph = deferred()
+  let graphResponse = () => firstGraph.promise
+  respond = url => url.startsWith('/api/metagraph') ? graphResponse() : Response.json({ error: 'No live epoch' }, { status: 503 })
+  await act(async () => { renderer = TestRenderer.create(React.createElement(AdminMetagraph), rendererOptions) })
+  assert.match(markup(), /Loading validators/)
+  assert.doesNotMatch(markup(), /0 validators/, 'a pending first read is not a validator count')
+  await act(async () => { validatorToggle().props.onClick() })
+  assert.equal(renderer.root.findByProps({ 'aria-label': 'Search validators' }).props.type, 'search')
+  assert.match(markup(), /Reading the latest metagraph/)
+  await act(async () => { firstGraph.resolve(Response.json({ error: 'Graph unavailable' })) })
+  assert.match(markup(), /Graph unavailable/)
+  assert.match(markup(), /Validator count unavailable/)
+  assert.doesNotMatch(markup(), /0 validators|No active validators|Reading the latest metagraph/, 'a failed first read is not an empty roster')
+  graphResponse = () => Response.json({ hotkeyToUid: {}, currentBlock: 50, tempo: 360, subnetEpochIndex: 2 })
+  await advance(30_000)
+  assert.match(markup(), /0 validators/)
+  assert.match(markup(), /No active validators/, 'a confirmed empty roster is a valid result')
+  assert.doesNotMatch(markup(), /Graph unavailable/)
+  await unmount()
+
   const paths = () => calls.map(url => url.split('?')[0]).sort()
   const reads = ['/api/admin/research-lab', '/api/admin/subnet-epoch', '/api/metagraph']
   const researchResponse = respond

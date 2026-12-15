@@ -210,7 +210,6 @@ body::before {
 
 .border-gold-soft       { border-color: var(--line-2); }
 .border-burgundy-soft   { border-color: var(--line-2); }
-.border-gold-strong     { border-color: var(--line-3); }
 
 .dot-gold  { background-color: var(--white); }
 .hover-bg-warm:hover { background-color: rgba(236, 234, 230, 0.04); }
