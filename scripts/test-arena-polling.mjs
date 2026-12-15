@@ -526,16 +526,22 @@ try {
   assert.match(markup(), /Submissions are temporarily unavailable/)
   assert.doesNotMatch(markup(), /0.*total|No submissions are public|Last known submissions/)
   await unmount()
-  respond = (url) => url.endsWith(submissionsPath)
-    ? Response.json(submissionsStatus === 200 ? { round_id: round.round_id, submissions: submissionRows } : { error: 'unavailable' }, { status: submissionsStatus })
-    : publicResponse(url)
 
-  // No successful snapshot exists for a newly selected round, even if the old
-  // round loaded successfully. Gated responses are unavailable, not empty.
-  submissionRows = [baseline, competitor]
-  await act(async () => { renderer = TestRenderer.create(React.createElement(RoundWorkspace, { round: normalizedRound, active: true }), rendererOptions) })
-  submissionsStatus = 403
-  await act(async () => { renderer.update(React.createElement(RoundWorkspace, { round: { ...normalizedRound, roundId: 'arena-2026-09-23' }, active: true })) })
+  // Switch through the archive so the same keys that protect production rows are exercised.
+  const nextRound = { ...round, round_id: 'arena-2026-09-23' }
+  const twoRounds = { ...snapshot, rounds: [round, nextRound] }
+  const roundSelect = () => renderer.root.findAllByType(CompetitionSelect).find((select) => select.props.label === 'Competition round')
+  respond = (url) => {
+    if (url.endsWith(competitionPath)) return Response.json(twoRounds)
+    if (url.endsWith('/' + nextRound.round_id + submissionsPath)) return new Response(null, { status: 403 })
+    return publicResponse(url)
+  }
+  await act(async () => { renderer = TestRenderer.create(React.createElement(ArenaArchive), rendererOptions) })
+  assert.match(markup(), /5Competitor/)
+  await act(async () => { renderer.root.findByProps({ type: 'search' }).props.onChange({ target: { value: '5Competitor' } }) })
+  await act(async () => { roundSelect().props.onChange(nextRound.round_id) })
+  assert.equal(roundSelect().props.value, nextRound.round_id)
+  assert.equal(renderer.root.findByProps({ type: 'search' }).props.value, '', 'the new round starts without the previous filter')
   assert.match(markup(), /Submissions are temporarily unavailable/)
   assert.doesNotMatch(markup(), /5Competitor|0.*total|No submissions are public|Last known submissions/)
   await unmount()
@@ -638,7 +644,6 @@ try {
     if (url.endsWith('/benchmark')) return Response.json({ error: 'not released' }, { status: 403 })
     return publicResponse(url)
   }
-  const roundSelect = () => renderer.root.findAllByType(CompetitionSelect).find((select) => select.props.label === 'Competition round')
   await act(async () => { renderer = TestRenderer.create(React.createElement(ArenaArchive), rendererOptions) })
   assert.ok(roundSelect(), 'a recent-round selector must make older review exclusions reachable')
   assert.equal(calls.some((url) => url.includes(reigning.round_id)), false, 'a published champion needs no separate submission lookup')
@@ -915,12 +920,18 @@ try {
   // A new round still starts fetching immediately and ignores the old request.
   const oldRound = deferred()
   respond = async (url) => {
-    if (url.includes('/arena-2026-09-22/')) await oldRound.promise
+    if (url.endsWith(competitionPath)) return Response.json(twoRounds)
+    if (url.includes('/arena-2026-09-22/')) {
+      await oldRound.promise
+      return Response.json({ round_id: round.round_id, submissions: [{ ...competitor, miner_hotkey: '5Delayed' }] })
+    }
     return publicResponse(url)
   }
-  await act(async () => { renderer = TestRenderer.create(React.createElement(RoundWorkspace, { round: normalizedRound, active: true }), rendererOptions) })
-  await act(async () => { renderer.update(React.createElement(RoundWorkspace, { round: { ...normalizedRound, roundId: 'arena-2026-09-23' }, active: true })) })
+  await act(async () => { renderer = TestRenderer.create(React.createElement(ArenaArchive), rendererOptions) })
+  await act(async () => { roundSelect().props.onChange(nextRound.round_id) })
+  assert.match(markup(), /5Competitor/, 'the new round loads before the earlier read settles')
   await act(async () => { oldRound.resolve() })
+  assert.doesNotMatch(markup(), /5Delayed/)
   assert.equal(count('/arena-2026-09-23' + submissionsPath), 1)
   assert.equal(count('/arena-2026-09-22/results/baseline'), 0, 'a completed old-round request cannot select an old submission')
   assert.equal(count('/arena-2026-09-23/results/baseline'), 0, 'new-round details remain on demand')

@@ -529,25 +529,6 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
   const [source, setSource] = useState<CompetitionCode | 'idle' | 'loading' | 'gated' | 'error'>('idle')
   const [selectedFile, setSelectedFile] = useState<string | null>(null)
   const selectedSubmissionIdRef = useRef(initialSubmissionId)
-  const selectSubmission = useCallback((submissionId: string | null) => {
-    if (selectedSubmissionIdRef.current === submissionId) return
-    selectedSubmissionIdRef.current = submissionId
-    setSelectedSubmissionId(submissionId)
-    setResults(null)
-    setResultsState(submissionId ? 'loading' : 'idle')
-    setSource('idle')
-    setSelectedFile(null)
-  }, [])
-
-  useEffect(() => {
-    setExpanded(inspectionOnly)
-    setPage(0)
-    setRoundError(null)
-    setBenchmark(null)
-    setBenchmarkState('loading')
-    setSubmissions(null)
-    selectSubmission(initialSubmissionId)
-  }, [roundId, selectSubmission, initialSubmissionId, inspectionOnly])
 
   const refreshRound = useCallback(async (signal: AbortSignal) => {
     try {
@@ -595,6 +576,17 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
   const selectedSubmission = visibleSubmissions.find((submission) => submission.submissionId === selectedSubmissionId) ?? null
   const inspectionOpen = expanded && selectedSubmission !== null
   useVisiblePolling(refreshBenchmark, 60_000, { enabled: active && inspectionOpen })
+
+  function toggleSubmission(id: string) {
+    setExpanded(id !== selectedSubmissionId || !inspectionOpen)
+    if (id === selectedSubmissionIdRef.current) return
+    selectedSubmissionIdRef.current = id
+    setSelectedSubmissionId(id)
+    setResults(null)
+    setResultsState('loading')
+    setSource('idle')
+    setSelectedFile(null)
+  }
 
   const reviewExcluded = selectedSubmission ? isCompetitionReviewExcluded(selectedSubmission) : false
 
@@ -703,10 +695,7 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
         round={round}
         selectedId={inspectionOpen ? selectedSubmissionId : null}
         expandedContent={inspection}
-        onSelect={(id) => {
-          selectSubmission(id)
-          setExpanded(id !== selectedSubmissionId || !inspectionOpen)
-        }}
+        onSelect={toggleSubmission}
       />
       <Pagination
         page={currentPage}
