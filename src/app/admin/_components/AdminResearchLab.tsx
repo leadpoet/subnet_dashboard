@@ -3,17 +3,10 @@
 import { useCallback, useState } from 'react'
 import { useAdminPolling } from './AdminRefreshButton'
 import type { AdminResearchLabPayload } from '@/app/api/admin/research-lab/route'
-export type { AdminResearchLabPayload } from '@/app/api/admin/research-lab/route'
 
-export function AdminResearchLab({
-  payload: initialPayload = null,
-  error: initialError = null,
-}: {
-  payload?: AdminResearchLabPayload | null
-  error?: string | null
-} = {}) {
-  const [payload, setPayload] = useState<AdminResearchLabPayload | null>(initialPayload)
-  const [error, setError] = useState(initialError)
+export function AdminResearchLab() {
+  const [payload, setPayload] = useState<AdminResearchLabPayload | null>(null)
+  const [error, setError] = useState<string | null>(null)
 
   const refresh = useCallback(async (signal: AbortSignal) => {
     try {
