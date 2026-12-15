@@ -1430,7 +1430,10 @@ try {
   const references = (round) => ({ open_round: round, latest_round: round, latest_completed_round: round, rounds: [round] })
   const historyPage = (round) => ({ rounds: [round], submissions: [round.baseline], next_cursor: 'next' })
   const roundId = credentialFixture.submissions.round_id
+  const result = { round_id: roundId, submission_id: 'sub-a', scores: { stage_1: [] }, company_diagnostics: [] }
   for (const [route, path, full, compact] of [
+    ['rounds/[roundId]/results/[submissionId]', `rounds/${roundId}/results/sub-a`,
+      { ...result, outputs: [{ text: 'raw' }], run_results: [{ terminal_status: 'completed' }] }, result],
     ['competition', 'competition', references(fullRound), references(shortRound)],
     ['history', 'history?limit=25&hotkey=Miner&cursor=next', historyPage(fullRound), historyPage(shortRound)],
     ['rounds/[roundId]/submissions', `rounds/${roundId}/submissions`,
@@ -1447,7 +1450,7 @@ try {
       status = code
       const url = new URL(path, 'https://dashboard.test/api/research-lab/')
       if (view) url.searchParams.set('view', 'archive')
-      const response = await get(new Request(url), { params: Promise.resolve({ roundId }) })
+      const response = await get(new Request(url), { params: Promise.resolve({ roundId, submissionId: 'sub-a' }) })
       assert.equal(response.status, code)
       assert.equal(response.headers.get('cache-control'), 'no-store, max-age=0, must-revalidate')
       assert.deepEqual(calls.splice(0), [`https://gateway.subnet71.com/arena/v1/${path}`])
@@ -1479,7 +1482,7 @@ try {
   const getResult = loadArenaRoute(resultRouteSource, async () => Response.json({ ok: true }), {
     timeout: (ms) => { resultDeadlines.push(ms); return undefined },
   })
-  assert.equal((await getResult(null, { params: Promise.resolve({ roundId: 'arena-2026-11-09', submissionId: 'sub-a' }) })).status, 200)
+  assert.equal((await getResult(new Request('https://dashboard.test/results/sub-a'), { params: Promise.resolve({ roundId: 'arena-2026-11-09', submissionId: 'sub-a' }) })).status, 200)
   assert.ok(resultDeadlines[0] >= 15_000, 'a full result must outlast the 5-11 s the gateway took on Nov 9, 2026')
   const detailedFailures = {
     ...credentialFixture.submissions,

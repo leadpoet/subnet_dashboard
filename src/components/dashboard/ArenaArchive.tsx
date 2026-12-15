@@ -608,7 +608,7 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
     const requestedSubmissionId = resultId
     const controller = new AbortController()
     setResultsState((current) => current === 'available' ? current : 'loading')
-    fetchReleasedJson(`/api/research-lab/rounds/${encodeURIComponent(requestedRoundId)}/results/${encodeURIComponent(requestedSubmissionId)}`, controller.signal).then((response) => {
+    fetchReleasedJson(`/api/research-lab/rounds/${encodeURIComponent(requestedRoundId)}/results/${encodeURIComponent(requestedSubmissionId)}?view=archive`, controller.signal).then((response) => {
       if (controller.signal.aborted) return
       if (response.state !== 'available') { setResults(null); setResultsState(response.state); return }
       const normalized = normalizeCompetitionResults(response.body, { roundId, benchmarkIcpCount })

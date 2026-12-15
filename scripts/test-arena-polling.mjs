@@ -107,7 +107,7 @@ async function setVisibility(value) {
   visibility = value
   await act(async () => { for (const listener of [...listeners]) listener() })
 }
-const count = (suffix) => calls.filter((url) => url.endsWith(suffix)).length
+const count = (suffix) => calls.filter((url) => url.endsWith(suffix) || url.endsWith(`${suffix}?view=archive`)).length
 const markup = () => JSON.stringify(renderer.toJSON())
 function deferred() {
   let resolve
@@ -140,7 +140,7 @@ const publicResponse = (url) => {
     })
   }
   if (url.includes('/results/')) return Response.json({
-    round_id: roundId, submission_id: url.split('/').at(-1), benchmark_icp_count: 10, public_icp_status: 'pending',
+    round_id: roundId, submission_id: url.split('?')[0].split('/').at(-1), benchmark_icp_count: 10, public_icp_status: 'pending',
   })
   throw new Error(`Unexpected request: ${url}`)
 }
@@ -416,6 +416,7 @@ try {
   const minerSearch = renderer.root.findByProps({ type: 'search' })
   await act(async () => { renderer.root.findAllByType('button').find(button => button.props.title === 'competitor').props.onClick() })
   assert.equal(count('/results/competitor'), 1)
+  assert.equal(count('/results/competitor?view=archive'), 1, 'opening an evaluation requests only its display data')
   await act(async () => { minerSearch.props.onChange({ target: { value: '5Baseline' } }) })
   assert.doesNotMatch(markup(), /Agent evaluation/)
   await advance(60_000)
@@ -702,7 +703,7 @@ try {
       benchmarkSignal = options.signal
       return heldBenchmark.promise
     }
-    if (url.endsWith('/results/competitor')) {
+    if (url.endsWith('/results/competitor?view=archive')) {
       resultSignal = options?.signal
       return heldResult.promise
     }
