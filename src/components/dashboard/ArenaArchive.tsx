@@ -546,7 +546,7 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
       const next = await fetchRoundSubmissions(roundId)
       if (signal.aborted) return
       if (next) {
-        setSubmissions(next)
+        setSubmissions(inspectionOnly ? next : [...next].sort(compareCompetitionSubmissions))
         setRoundError(null)
       } else {
         setSubmissions(null)
@@ -556,7 +556,7 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
       if (signal.aborted) return
       setRoundError(`Latest submission refresh failed: ${errorMessage(requestError, 'request failed')}`)
     }
-  }, [roundId])
+  }, [roundId, inspectionOnly])
 
   const retrySubmissions = useVisiblePolling(refreshRound, 60_000, { enabled: active })
 
@@ -743,9 +743,13 @@ function CompetitionSelect({ label, value, options, onChange, mono = false }: { 
 
 function filterSubmissions(submissions: CompetitionSubmission[], query: string, status: string, round: Pick<CompetitionRoundSummary, 'defendingChampion'> = { defendingChampion: null }) {
   const needle = query.trim().toLowerCase()
+  if (!needle && status === 'all') return submissions
+
   return submissions.filter((submission) => {
-    const miner = competitionSubmissionMiner(submission, round) ?? submission.minerHotkey
-    if (needle && !`${miner} ${submission.submissionId}`.toLowerCase().includes(needle)) return false
+    if (needle) {
+      const miner = competitionSubmissionMiner(submission, round) ?? submission.minerHotkey
+      if (!`${miner} ${submission.submissionId}`.toLowerCase().includes(needle)) return false
+    }
     if (status === 'evaluating') return submission.evaluation?.state === 'evaluating'
     if (status === 'queued') return submission.evaluation?.state === 'queued' || ['accepted', 'queued'].includes(submission.status)
     if (status === 'retrying') return isSubmissionRetrying(submission)
@@ -754,7 +758,7 @@ function filterSubmissions(submissions: CompetitionSubmission[], query: string, 
     if (status === 'review') return submission.status === 'review_failed' || ['pending', 'running', 'in_progress', 'error'].includes(submission.codeReview.status ?? '')
     if (status === 'scored') return submission.evaluation?.state === 'completed' || ['scored', 'champion'].includes(submission.status)
     return true
-  }).sort(compareCompetitionSubmissions)
+  })
 }
 
 function isSubmissionRetrying(submission: CompetitionSubmission) {

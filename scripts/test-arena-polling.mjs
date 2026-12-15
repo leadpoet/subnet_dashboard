@@ -901,6 +901,23 @@ try {
   assert.equal(count('/arena-2026-09-23/results/baseline'), 0, 'new-round details remain on demand')
   await unmount()
 
+  // Rank fresh snapshots before filtering or pagination, preserving ties and missing scores.
+  const scored = { ...competitor, status: 'scored', evaluation: undefined, final_score: 20 }
+  let rankedRows = [competitor, { ...scored, submission_id: 'tie' }, { ...scored, submission_id: 'second' }, baseline]
+  respond = url => url.endsWith('/submissions')
+    ? Response.json({ round_id: round.round_id, submissions: rankedRows })
+    : publicResponse(url)
+  await act(async () => { renderer = TestRenderer.create(React.createElement(RoundWorkspace, { round: normalizedRound, active: true }), rendererOptions) })
+  const displayedIds = () => renderer.root.findAllByType('button')
+    .filter(button => button.props.id?.startsWith('evaluation-toggle-')).map(button => button.props.title)
+  assert.deepEqual(displayedIds(), ['baseline', 'tie', 'second', 'competitor'])
+  await act(async () => { renderer.root.findByType('input').props.onChange({ target: { value: '5Competitor' } }) })
+  assert.deepEqual(displayedIds(), ['tie', 'second', 'competitor'])
+  rankedRows = [{ ...scored, final_score: 30 }, ...rankedRows.slice(1)]
+  await advance(60_000)
+  assert.deepEqual(displayedIds(), ['competitor', 'tie', 'second'])
+  await unmount()
+
   // Filtering applies before pagination, including miners beyond the first page.
   respond = (url) => url.endsWith('/submissions') ? Response.json({ round_id: round.round_id,
     submissions: Array.from({ length: 32 }, (_, index) => ({ ...competitor, submission_id: `miner-${index}`, miner_hotkey: `5Miner${index}`, ...(index === 31 ? { status: 'review_rejected', evaluation: undefined } : {}) })) }) : publicResponse(url)
