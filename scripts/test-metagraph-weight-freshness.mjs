@@ -531,8 +531,8 @@ class Subtensor:
   assert.doesNotMatch(metagraphUiSource.slice(metagraphUiSource.indexOf('export function AdminMetagraph()')), /setClockNow/)
   assert.match(metagraphUiSource, /const FORMAT_AMOUNT_0 = new Intl\.NumberFormat/)
   assert.doesNotMatch(metagraphUiSource, /function formatAmount[\s\S]*new Intl\.NumberFormat/)
-  assert.match(metagraphUiSource, /catch \{\s*next = 'failed'/)
-  assert.match(metagraphUiSource, /Copy failed/)
+  assert.match(metagraphUiSource, /<CopyButton key=\{value\} value=\{value\}/)
+  // The clipboard rejection and stale-key cases run in test-arena-polling.mjs.
 
   const metagraphRouteSource = await readFile(resolve('src/app/api/metagraph/route.ts'), 'utf8')
   assert.match(metagraphRouteSource, /private, no-store, max-age=0/)

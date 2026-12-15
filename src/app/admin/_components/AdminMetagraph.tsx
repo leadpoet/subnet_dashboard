@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
@@ -15,6 +15,7 @@ import {
 import { shortHotkey } from '@/lib/admin-format'
 import { isValidatorRosterMember } from '@/lib/metagraph-validator-roster'
 import type { SubnetEpochSnapshot } from '@/lib/subnet-epoch'
+import { CopyButton } from '@/components/shared/CopyButton'
 import { useVisiblePolling } from '@/lib/hooks/useVisiblePolling'
 import { useAdminPolling } from './AdminRefreshButton'
 import { cn } from '@/lib/utils'
@@ -186,38 +187,14 @@ function SummaryCard({
 }
 
 function CopyKey({ value, label }: { value: string; label: string }) {
-  const [outcome, setOutcome] = useState<'copied' | 'failed' | null>(null)
-  const resetTimer = useRef<number | undefined>(undefined)
-
-  useEffect(() => () => window.clearTimeout(resetTimer.current), [])
-
-  const copy = async () => {
-    let next: 'copied' | 'failed' = 'copied'
-    try {
-      await navigator.clipboard.writeText(value)
-    } catch {
-      next = 'failed'
-    }
-    setOutcome(next)
-    window.clearTimeout(resetTimer.current)
-    resetTimer.current = window.setTimeout(() => setOutcome(null), 1500)
-  }
-
-  const message = outcome === 'copied' ? 'Copied' : outcome === 'failed' ? 'Copy failed' : null
   return (
-    <button
-      type="button"
-      className="group relative inline-flex items-center gap-1.5 font-mono text-[11px] transition-colors hover:text-gold"
-      style={{ color: 'var(--text-secondary)' }}
-      title={value}
-      aria-label={message ?? `Copy ${label}`}
-      onClick={copy}
-    >
-      <span className={message ? 'invisible' : undefined}>{shortHotkey(value, 7, 5)}</span>
-      {message
-        ? <span className="absolute whitespace-nowrap text-[var(--text-primary)]">{message}</span>
-        : <Copy className="h-3 w-3 opacity-50 group-hover:opacity-100" />}
-    </button>
+    <CopyButton key={value} value={value} label={`Copy ${label}`}
+      className="group text-[11px] text-[var(--text-secondary)] hover:text-gold [&>[role=status]]:text-[var(--text-primary)]">
+      <span className="flex items-center gap-1.5">
+        {shortHotkey(value, 7, 5)}
+        <Copy className="h-3 w-3 opacity-50 group-hover:opacity-100" />
+      </span>
+    </CopyButton>
   )
 }
 
