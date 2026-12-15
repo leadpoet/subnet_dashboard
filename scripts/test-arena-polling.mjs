@@ -73,6 +73,13 @@ const faqHtml = renderToStaticMarkup(React.createElement(DashboardClient, { init
 assert.ok(homeHtml.includes('Collection status') && !homeHtml.includes('FAQPage'))
 assert.ok(faqHtml.includes('Frequently asked questions') && faqHtml.includes('FAQPage'),
   'direct FAQ visits must include the answers and schema before hydration')
+// Public links must target the answer inside a disclosure even before hydration.
+const disclosures = faqHtml.match(/<details\b.*?<\/details>/gs)
+for (const id of ['how-it-works', 'keys', 'spending', 'fulfillment', 'incentives']) {
+  const row = disclosures.find((html) => html.includes(`id="faq-row-${id}"`))
+  assert.ok(row?.split('</summary>')[1]?.includes(`id="${id}"`),
+    `FAQ #${id} needs a native fragment target inside its answer`)
+}
 assert.ok(!faqHtml.includes('Collection status'), 'a direct FAQ visit must not first paint Collection')
 for (const html of [homeHtml, faqHtml]) {
   assert.equal((html.match(/role="tab"/g) ?? []).length, 2)
