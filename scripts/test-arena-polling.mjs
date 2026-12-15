@@ -895,6 +895,48 @@ try {
   competitor.evaluation = { state: 'evaluating', validators: [{ hotkey: '5Validator', phase: 'scoring' }] }
 
   const buttonWith = (text) => renderer.root.findAllByType('button').find((button) => button.props.children === text)
+  // Failed reads can be retried independently, without starting a second poll.
+  const retryButton = label => renderer.root.findAllByType('button').find(b => b.children.includes(label))
+  respond = url => url.endsWith('/metagraph/names') ? publicResponse(url) : new Response(null, { status: 503 })
+  await act(async () => { renderer = TestRenderer.create(React.createElement(ArenaArchive), rendererOptions) })
+  assert.ok(retryButton('Retry rounds'), 'failed rounds must be retryable without waiting 60 seconds')
+  const pendingRounds = deferred()
+  respond = url => url.endsWith('/competition') ? pendingRounds.promise : new Response(null, { status: 503 })
+  await act(async () => { retryButton('Retry rounds').props.onClick() })
+  assert.equal(retryButton('Retrying…').props.disabled, true)
+  assert.equal(count('/competition'), 2)
+  assert.equal(count('/current'), 1)
+  await act(async () => { pendingRounds.resolve(publicResponse('/competition')) })
+  assert.ok(retryButton('Retry rewards'), 'failed reward status must be retryable before the five-minute poll')
+  assert.ok(retryButton('Retry submissions'))
+  respond = url => url.endsWith('/current') ? Response.json({ reward_mode: 'fixed_collection_quotes' }) : publicResponse(url)
+  await act(async () => { retryButton('Retry rewards').props.onClick() })
+  assert.match(markup(), /Champion allocation is 0%/)
+  assert.equal(count('/submissions'), 1)
+  await act(async () => { retryButton('Retry submissions').props.onClick() })
+  assert.match(markup(), /5Competitor/)
+  assert.equal(count('/submissions'), 2)
+  assert.equal(count('/competition'), 2)
+  assert.equal(count('/current'), 2)
+  assert.equal(count('/metagraph/names'), 1)
+  await advance(60_000)
+  assert.equal(count('/competition'), 3)
+  assert.equal(count('/submissions'), 3)
+  assert.equal(count('/current'), 2)
+  await unmount()
+
+  const archiveSignals = []
+  const background = deferred()
+  respond = (url, { signal }) => {
+    archiveSignals.push(signal)
+    return background.promise
+  }
+  await act(async () => { renderer = TestRenderer.create(React.createElement(ArenaArchive), rendererOptions) })
+  assert.equal(archiveSignals.length, 3)
+  await unmount()
+  assert.ok(archiveSignals.every(signal => signal?.aborted), 'leaving archive cancels names, rewards and rounds')
+  await act(async () => { background.resolve(new Response(null, { status: 503 })) })
+
   // History has a separate endpoint. A stalled rounds request must not block it.
   const slowCompetition = deferred()
   let competitionSignal

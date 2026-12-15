@@ -386,6 +386,7 @@ try {
   const chartModules = new Map()
   for (const [name, file] of [
     ['@/components/shared/ErrorBoundary', 'src/components/shared/ErrorBoundary.tsx'],
+    ['@/components/shared/RetryButton', 'src/components/shared/RetryButton.tsx'],
     ['./ScoreHistoryPlot', 'src/components/dashboard/ScoreHistoryPlot.tsx'],
   ]) {
     const exports = {}
