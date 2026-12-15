@@ -123,12 +123,14 @@ const snapshot = { mode: 'live', network_name: 'finney', netuid: 71, latest_roun
 const baseline = { submission_id: 'baseline', miner_hotkey: '5Baseline', status: 'scoring', is_baseline: true, code: { available: false } }
 const competitor = { submission_id: 'competitor', miner_hotkey: '5Competitor', status: 'scoring', evaluation: { state: 'queued', validators: [] }, code: { available: false } }
 let benchmarkGated = true
+const competitionPath = '/competition?view=archive'
+const submissionsPath = '/submissions?view=archive'
 const publicResponse = (url) => {
   if (url.endsWith('/metagraph/names')) return Response.json({ hotkeyToUid: { '5Validator': 0 }, names: { '5Validator': 'Subnet 71' } })
-  if (url.endsWith('/competition')) return Response.json(snapshot)
+  if (url.endsWith(competitionPath)) return Response.json(snapshot)
   if (url.endsWith('/current')) return Response.json({ open_round: { round_id: round.round_id } })
   const roundId = url.match(/\/rounds\/([^/]+)/)?.[1]
-  if (url.endsWith('/submissions')) return Response.json({ round_id: roundId, submissions: [baseline, competitor] })
+  if (url.endsWith(submissionsPath)) return Response.json({ round_id: roundId, submissions: [baseline, competitor] })
   if (url.endsWith('/benchmark')) {
     if (benchmarkGated) return Response.json({ error: 'not released' }, { status: 403 })
     return Response.json({
@@ -417,7 +419,7 @@ try {
   await act(async () => { minerSearch.props.onChange({ target: { value: '5Baseline' } }) })
   assert.doesNotMatch(markup(), /Agent evaluation/)
   await advance(60_000)
-  assert.equal(count('/submissions'), 3)
+  assert.equal(count(submissionsPath), 3)
   assert.equal(count('/benchmark'), 1, 'filtered-out rows must stop benchmark polling')
   assert.equal(count('/results/competitor'), 1, 'filtered-out rows must stop result polling')
   await act(async () => { minerSearch.props.onChange({ target: { value: '' } }) })
@@ -428,7 +430,7 @@ try {
   // Cancelled rounds can still have public submissions and a released benchmark.
   const cancelledRound = { ...normalizedRound, status: 'cancelled', evaluationDate: null }
   benchmarkGated = false
-  respond = url => url.endsWith('/submissions')
+  respond = url => url.endsWith(submissionsPath)
     ? Response.json({ round_id: round.round_id, submissions: [{ ...competitor, status: 'cancelled' }] })
     : publicResponse(url)
   await act(async () => { renderer = TestRenderer.create(React.createElement(RoundWorkspace, { round: cancelledRound, active: true }), rendererOptions) })
@@ -447,13 +449,13 @@ try {
   respond = publicResponse
   await act(async () => { renderer = TestRenderer.create(React.createElement(RoundWorkspace, { round: normalizedRound, active: true }), rendererOptions) })
   assert.match(markup(), /5Competitor/)
-  respond = (url) => url.endsWith('/submissions')
+  respond = (url) => url.endsWith(submissionsPath)
     ? Response.json({ error: 'Arena returned invalid public data.' }, { status: 502 })
     : publicResponse(url)
   await advance(60_000)
   assert.match(markup(), /5Competitor/)
   assert.match(markup(), /Last known submissions are shown below/)
-  respond = (url) => url.endsWith('/submissions')
+  respond = (url) => url.endsWith(submissionsPath)
     ? Response.json({ error: 'Arena returned invalid public data.' }, { status: 502 })
     : publicResponse(url)
   await advance(60_000)
@@ -482,7 +484,7 @@ try {
   // A failed initial submissions request is not evidence of an empty round.
   let submissionsStatus = 502
   let submissionRows = [baseline, competitor]
-  respond = (url) => url.endsWith('/submissions')
+  respond = (url) => url.endsWith(submissionsPath)
     ? Response.json(submissionsStatus === 200 ? { round_id: round.round_id, submissions: submissionRows } : { error: 'unavailable' }, { status: submissionsStatus })
     : publicResponse(url)
   await act(async () => { renderer = TestRenderer.create(React.createElement(RoundWorkspace, { round: normalizedRound, active: true }), rendererOptions) })
@@ -516,14 +518,14 @@ try {
   await unmount()
 
   respond = (url) => {
-    if (url.endsWith('/submissions')) throw new Error('network unavailable')
+    if (url.endsWith(submissionsPath)) throw new Error('network unavailable')
     return publicResponse(url)
   }
   await act(async () => { renderer = TestRenderer.create(React.createElement(RoundWorkspace, { round: normalizedRound, active: true }), rendererOptions) })
   assert.match(markup(), /Submissions are temporarily unavailable/)
   assert.doesNotMatch(markup(), /0.*total|No submissions are public|Last known submissions/)
   await unmount()
-  respond = (url) => url.endsWith('/submissions')
+  respond = (url) => url.endsWith(submissionsPath)
     ? Response.json(submissionsStatus === 200 ? { round_id: round.round_id, submissions: submissionRows } : { error: 'unavailable' }, { status: submissionsStatus })
     : publicResponse(url)
 
@@ -595,12 +597,12 @@ try {
   assert.match(markup(), /Champion score by day/, 'score history returns when competition becomes visible')
   const pending = deferred()
   respond = async (url) => {
-    if (url.endsWith('/submissions')) await pending.promise
+    if (url.endsWith(submissionsPath)) await pending.promise
     return publicResponse(url)
   }
-  const beforeSlow = count('/submissions')
+  const beforeSlow = count(submissionsPath)
   await advance(3 * 60_000)
-  assert.equal(count('/submissions'), beforeSlow + 1, 'slow detail requests do not overlap or restart on summary updates')
+  assert.equal(count(submissionsPath), beforeSlow + 1, 'slow detail requests do not overlap or restart on summary updates')
   await act(async () => { pending.resolve() })
   await unmount()
 
@@ -612,17 +614,17 @@ try {
   const heldRound = { ...nov6, baseline: { submission_id: 'baseline', miner_hotkey: '5Baseline', final_score: 55 } }
   const heldSnapshot = { ...snapshot, latest_round: heldRound, latest_completed_round: heldRound, rounds: [heldRound] }
   respond = url => {
-    if (url.endsWith('/competition')) return Response.json(heldSnapshot)
-    if (url.endsWith('/submissions')) return Response.json({
+    if (url.endsWith(competitionPath)) return Response.json(heldSnapshot)
+    if (url.endsWith(submissionsPath)) return Response.json({
       round_id: heldRound.round_id, submissions: [baseline, { ...competitor, status: 'scored', final_score: 51 }],
     })
     return publicResponse(url)
   }
   await act(async () => { renderer = TestRenderer.create(React.createElement(ArenaArchive), rendererOptions) })
   assert.match(markup(), /Best challenger 51/)
-  assert.equal(count('/submissions'), 1, 'the latest result and visible table share one read')
+  assert.equal(count(submissionsPath), 1, 'the latest result and visible table share one read')
   await advance(60_000)
-  assert.equal(count('/submissions'), 2, 'the next table poll still refreshes')
+  assert.equal(count(submissionsPath), 2, 'the next table poll still refreshes')
   await unmount()
 
   const nov7 = recentRound('2026-11-07')
@@ -630,7 +632,7 @@ try {
   const reigning = { ...recentRound('2026-11-05', 'published'), promotion_status: 'promoted', champion: { submission_id: 'current-champion', miner_hotkey: '5CurrentChampion', final_score: 88 }, published_at: '2026-11-05T23:00:00Z' }
   let recentSnapshot = { ...snapshot, latest_round: nov7, latest_completed_round: reigning, rounds: [nov7, nov6, reigning] }
   respond = (url) => {
-    if (url.endsWith('/competition')) return Response.json(recentSnapshot)
+    if (url.endsWith(competitionPath)) return Response.json(recentSnapshot)
     if (url.includes(`/rounds/${nov6.round_id}/submissions`)) return Response.json(reviewFixture)
     if (url.endsWith('/benchmark')) return Response.json({ error: 'not released' }, { status: 403 })
     return publicResponse(url)
@@ -710,7 +712,7 @@ try {
   const competitorButton = () => renderer.root.findAllByType('button').find(button => button.props.title === 'competitor')
   await act(async () => { competitorButton().props.onClick() })
   assert.equal(count('/results/competitor'), 1)
-  respond = url => url.endsWith('/submissions') ? new Response(null, { status: 502 }) : publicResponse(url)
+  respond = url => url.endsWith(submissionsPath) ? new Response(null, { status: 502 }) : publicResponse(url)
   await advance(60_000)
   assert.match(markup(), /Last known submissions/)
   assert.equal(count('/results/competitor'), 1, 'failed refreshes must not restart a pending result')
@@ -754,11 +756,11 @@ try {
   await advance(60_000)
   assert.match(markup(), /Last known benchmark/)
   assert.match(markup(), /Public ICP 1/, 'a malformed response cannot replace a valid public benchmark')
-  respond = url => url.endsWith('/submissions') ? new Response(null, { status: 502 }) : publicResponse(url)
+  respond = url => url.endsWith(submissionsPath) ? new Response(null, { status: 502 }) : publicResponse(url)
   await advance(60_000)
   assert.match(markup(), /Last known submission/)
   assert.doesNotMatch(markup(), /Last known benchmark/)
-  respond = url => url.endsWith('/submissions') ? new Response(null, { status: 403 }) : publicResponse(url)
+  respond = url => url.endsWith(submissionsPath) ? new Response(null, { status: 403 }) : publicResponse(url)
   await advance(60_000)
   assert.doesNotMatch(markup(), /Agent evaluation|Public ICP 1|Last known submission/)
   assert.match(markup(), /did not return public data/)
@@ -786,9 +788,9 @@ try {
   await act(async () => { toggle().props.onClick() })
   assert.equal(count('/benchmark'), 1)
   assert.equal(count('/results/competitor'), 1)
-  const beforeSlowBenchmark = count('/submissions')
+  const beforeSlowBenchmark = count(submissionsPath)
   await advance(60_000)
-  assert.equal(count('/submissions'), beforeSlowBenchmark + 1, 'table refresh continues while the benchmark is pending')
+  assert.equal(count(submissionsPath), beforeSlowBenchmark + 1, 'table refresh continues while the benchmark is pending')
   assert.equal(count('/benchmark'), 1, 'slow benchmark requests never overlap')
   await act(async () => { slowBenchmark.resolve() })
   assert.match(markup(), /Public ICP 1/)
@@ -837,7 +839,7 @@ try {
   // A transient source failure must be recoverable without reloading the page.
   let sourceAttempts = 0
   respond = (url) => {
-    if (url.endsWith('/submissions')) return Response.json({ round_id: round.round_id, submissions: [{ ...baseline, code: { available: true } }, competitor] })
+    if (url.endsWith(submissionsPath)) return Response.json({ round_id: round.round_id, submissions: [{ ...baseline, code: { available: true } }, competitor] })
     if (url.endsWith('/code')) {
       sourceAttempts += 1
       if (sourceAttempts === 2) return new Response(null, { status: 403 })
@@ -886,7 +888,7 @@ try {
   const heldSource = deferred()
   let sourceSignal
   respond = (url, options) => {
-    if (url.endsWith('/submissions')) return Response.json({ round_id: round.round_id, submissions: [{ ...baseline, code: { available: true } }, competitor] })
+    if (url.endsWith(submissionsPath)) return Response.json({ round_id: round.round_id, submissions: [{ ...baseline, code: { available: true } }, competitor] })
     if (url.endsWith('/code')) {
       sourceSignal = options?.signal
       return heldSource.promise
@@ -914,7 +916,7 @@ try {
   await act(async () => { renderer = TestRenderer.create(React.createElement(RoundWorkspace, { round: normalizedRound, active: true }), rendererOptions) })
   await act(async () => { renderer.update(React.createElement(RoundWorkspace, { round: { ...normalizedRound, roundId: 'arena-2026-09-23' }, active: true })) })
   await act(async () => { oldRound.resolve() })
-  assert.equal(count('/arena-2026-09-23/submissions'), 1)
+  assert.equal(count('/arena-2026-09-23' + submissionsPath), 1)
   assert.equal(count('/arena-2026-09-22/results/baseline'), 0, 'a completed old-round request cannot select an old submission')
   assert.equal(count('/arena-2026-09-23/results/baseline'), 0, 'new-round details remain on demand')
   await unmount()
@@ -922,7 +924,7 @@ try {
   // Rank fresh snapshots before filtering or pagination, preserving ties and missing scores.
   const scored = { ...competitor, status: 'scored', evaluation: undefined, final_score: 20 }
   let rankedRows = [competitor, { ...scored, submission_id: 'tie' }, { ...scored, submission_id: 'second' }, baseline]
-  respond = url => url.endsWith('/submissions')
+  respond = url => url.endsWith(submissionsPath)
     ? Response.json({ round_id: round.round_id, submissions: rankedRows })
     : publicResponse(url)
   await act(async () => { renderer = TestRenderer.create(React.createElement(RoundWorkspace, { round: normalizedRound, active: true }), rendererOptions) })
@@ -937,7 +939,7 @@ try {
   await unmount()
 
   // Filtering applies before pagination, including miners beyond the first page.
-  respond = (url) => url.endsWith('/submissions') ? Response.json({ round_id: round.round_id,
+  respond = (url) => url.endsWith(submissionsPath) ? Response.json({ round_id: round.round_id,
     submissions: Array.from({ length: 32 }, (_, index) => ({ ...competitor, submission_id: `miner-${index}`, miner_hotkey: `5Miner${index}`, ...(index === 31 ? { status: 'review_rejected', evaluation: undefined } : {}) })) }) : publicResponse(url)
   await act(async () => { renderer = TestRenderer.create(React.createElement(RoundWorkspace, { round: normalizedRound, active: true }), rendererOptions) })
   assert.match(markup(), /Page /); assert.equal(renderer.root.findByProps({ 'aria-live': 'polite' }).children.at(-1), '1')
@@ -995,27 +997,27 @@ try {
   await act(async () => { renderer = TestRenderer.create(React.createElement(ArenaArchive), rendererOptions) })
   assert.ok(retryButton('Retry rounds'), 'failed rounds must be retryable without waiting 60 seconds')
   const pendingRounds = deferred()
-  respond = url => url.endsWith('/competition') ? pendingRounds.promise : new Response(null, { status: 503 })
+  respond = url => url.endsWith(competitionPath) ? pendingRounds.promise : new Response(null, { status: 503 })
   await act(async () => { retryButton('Retry rounds').props.onClick() })
   assert.equal(retryButton('Retrying…').props.disabled, true)
-  assert.equal(count('/competition'), 2)
+  assert.equal(count(competitionPath), 2)
   assert.equal(count('/current'), 1)
-  await act(async () => { pendingRounds.resolve(publicResponse('/competition')) })
+  await act(async () => { pendingRounds.resolve(publicResponse(competitionPath)) })
   assert.ok(retryButton('Retry rewards'), 'failed reward status must be retryable before the five-minute poll')
   assert.ok(retryButton('Retry submissions'))
   respond = url => url.endsWith('/current') ? Response.json({ reward_mode: 'fixed_collection_quotes' }) : publicResponse(url)
   await act(async () => { retryButton('Retry rewards').props.onClick() })
   assert.match(markup(), /Champion allocation is 0%/)
-  assert.equal(count('/submissions'), 1)
+  assert.equal(count(submissionsPath), 1)
   await act(async () => { retryButton('Retry submissions').props.onClick() })
   assert.match(markup(), /5Competitor/)
-  assert.equal(count('/submissions'), 2)
-  assert.equal(count('/competition'), 2)
+  assert.equal(count(submissionsPath), 2)
+  assert.equal(count(competitionPath), 2)
   assert.equal(count('/current'), 2)
   assert.equal(count('/metagraph/names'), 1)
   await advance(60_000)
-  assert.equal(count('/competition'), 3)
-  assert.equal(count('/submissions'), 3)
+  assert.equal(count(competitionPath), 3)
+  assert.equal(count(submissionsPath), 3)
   assert.equal(count('/current'), 2)
   await unmount()
 
@@ -1035,7 +1037,7 @@ try {
   const slowCompetition = deferred()
   let competitionSignal
   respond = (url, options) => {
-    if (url.endsWith('/competition')) {
+    if (url.endsWith(competitionPath)) {
       competitionSignal = options.signal
       return slowCompetition.promise
     }
@@ -1050,11 +1052,11 @@ try {
   assert.equal(competitionSignal?.aborted, true)
   await act(async () => { slowCompetition.resolve(new Response(null, { status: 503 })) })
   assert.doesNotMatch(markup(), /Loading competition|Competition data is temporarily unavailable/)
-  assert.equal(count('/submissions'), 0)
+  assert.equal(count(submissionsPath), 0)
   respond = publicResponse
   await act(async () => { buttonWith('Back to rounds').props.onClick() })
   assert.match(markup(), /5Competitor/)
-  assert.equal(count('/competition'), 2)
+  assert.equal(count(competitionPath), 2)
   await unmount()
 
   // Recovery can publish a blocked entrant in history without a current submission.
@@ -1064,16 +1066,16 @@ try {
     : publicResponse(url)
   await act(async () => { renderer = TestRenderer.create(React.createElement(ArenaArchive), rendererOptions) })
   await act(async () => { buttonWith('Browse history').props.onClick() })
-  const competitionReads = count('/competition')
+  const competitionReads = count(competitionPath)
   await advance(5 * 60_000)
-  assert.equal(count('/competition'), competitionReads, 'history does not poll the hidden competition')
+  assert.equal(count(competitionPath), competitionReads, 'history does not poll the hidden competition')
   assert.match(markup(), /Provider blocked/)
   await act(async () => { renderer.root.findByProps({ title: '5Blocked' }).props.onClick() })
   assert.match(markup(), /Provider blocked/)
   assert.doesNotMatch(markup(), /5Baseline|View source/)
   assert.equal(calls.some((url) => url.includes('/results/') || url.endsWith('/code')), false)
   await act(async () => { buttonWith('Back to rounds').props.onClick() })
-  assert.equal(count('/competition'), competitionReads + 1)
+  assert.equal(count(competitionPath), competitionReads + 1)
   await unmount()
 
   let pageFailure = true
@@ -1148,7 +1150,7 @@ try {
   await act(async () => historyForm().props.onReset({ currentTarget: form }))
   assert.equal(focused, true)
   assert.match(markup(), /AllMiners/)
-  assert.equal(calls.at(-1), '/api/research-lab/history?hotkey=')
+  assert.equal(calls.at(-1), '/api/research-lab/history?view=archive&hotkey=')
   const afterClear = calls.length
   await act(async () => historyForm().props.onReset({ currentTarget: form }))
   assert.equal(calls.length, afterClear, 'resetting an unfiltered form does not refetch it')
