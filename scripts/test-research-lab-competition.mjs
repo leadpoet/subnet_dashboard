@@ -664,7 +664,9 @@ try {
   assert.deepEqual(renderedModule.exports.filterSubmissions(filterRows, '', 'scored').map((row) => row.status), ['scored'])
   const baselineRow = { ...completedEvaluation, submissionId: 'baseline-round', isBaseline: true }
   const rowsWithBaselineLast = [...filterRows, baselineRow]
-  const orderedRows = renderedModule.exports.filterSubmissions(rowsWithBaselineLast, '', 'all')
+  const orderedRows = [...rowsWithBaselineLast].sort(compareCompetitionSubmissions)
+  assert.ok(renderedModule.exports.filterSubmissions(orderedRows, '', 'all') === orderedRows,
+    'without a search or status filter the table should reuse the ordered snapshot')
   assert.equal(orderedRows[0], baselineRow, 'the baseline is first before table pagination')
   assert.deepEqual(orderedRows.slice(1), filterRows, 'miner order and row data remain unchanged')
   assert.equal(rowsWithBaselineLast.at(-1), baselineRow, 'display ordering must not mutate the source list')
