@@ -73,7 +73,7 @@ export function ArenaArchive({ active = true }: { active?: boolean } = {}) {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [selectedRoundId, setSelectedRoundId] = useState<string | null>(null)
   const [competition, setCompetition] = useState<CompetitionSnapshot | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [refreshFailed, setRefreshFailed] = useState(false)
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null)
   const [validatorNames, setValidatorNames] = useState<Record<string, string>>({})
   const refreshValidatorNames = useCallback(async () => {
@@ -102,27 +102,25 @@ export function ArenaArchive({ active = true }: { active?: boolean } = {}) {
   }, [])
   useVisiblePolling(refreshRewardSeats, 300_000, { enabled: active })
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (signal: AbortSignal) => {
     try {
-      const response = await fetchJson('/api/research-lab/competition')
+      const response = await fetchJson('/api/research-lab/competition', signal)
+      if (signal.aborted) return
       const normalized = normalizeCompetitionSnapshot(response)
-      if (normalized) {
-        setCompetition(normalized)
-        setSelectedRoundId((current) => current && competitionRoundOptions(normalized).some((round) => round.roundId === current) ? current : null)
-        setError(null)
-        setLastUpdatedAt(Date.now())
-      } else setError('Competition data did not match the public contract.')
-    } catch (requestError) {
-      setError(errorMessage(requestError, 'Competition data is temporarily unavailable.'))
+      if (!normalized) throw new Error('Invalid competition snapshot')
+      setCompetition(normalized)
+      setSelectedRoundId((current) => current && competitionRoundOptions(normalized).some((round) => round.roundId === current) ? current : null)
+      setRefreshFailed(false)
+      setLastUpdatedAt(Date.now())
+    } catch {
+      if (!signal.aborted) setRefreshFailed(true)
     }
   }, [])
 
   useVisiblePolling(fetchData, 60_000, { enabled: active && !historyOpen })
 
-  if (!competition && !error) return <ArchiveLoading />
-  const roundOptions = competition ? competitionRoundOptions(competition) : []
+  const roundOptions = !historyOpen && competition ? competitionRoundOptions(competition) : []
   const selectedRound = roundOptions.find((round) => round.roundId === selectedRoundId) ?? roundOptions[0] ?? null
-  const championRound = competition ? currentChampionRound(competition) : null
   const currentRound = rewardStatus?.current
   const championRetired = currentRound?.championRetired === true
   return (
@@ -133,9 +131,9 @@ export function ArenaArchive({ active = true }: { active?: boolean } = {}) {
       )}
       {championRetired && <RewardSeats seats={null} championRetired />}
       {historyOpen ? <CompetitionHistory active={active} /> : !competition ? (
-        <Unavailable message="Competition data is temporarily unavailable. This page will retry automatically." />
+        refreshFailed ? <Unavailable message="Competition data is temporarily unavailable. This page will retry automatically." /> : <ArchiveLoading />
       ) : selectedRound ? <>
-        {currentRound && <ChampionSummary round={championRound} history={competitionChampionHistory(competition)} active={active}
+        {currentRound && <ChampionSummary round={currentChampionRound(competition)} history={competitionChampionHistory(competition)} active={active}
           kingHotkey={currentRound.kingHotkey} championRetired={championRetired} />}
         {!rewardStatus && rewardRefreshFailed && <Unavailable message="Reward status is temporarily unavailable. This page will retry automatically." />}
         {rewardStatus && !championRetired && <>
@@ -150,13 +148,13 @@ export function ArenaArchive({ active = true }: { active?: boolean } = {}) {
         <RoundSummary round={selectedRound} />
         <RoundWorkspace key={selectedRound.roundId} round={selectedRound} active={active} />
       </> : <p className="border-b border-[var(--line)] py-12 text-[14px] text-[var(--muted)]">No production competition round is available.</p>}
-      {!historyOpen && error && competition ? <p role="status" className="mt-5 text-[12px] text-[var(--muted)]">Couldn’t refresh.{lastUpdatedAt ? ` Showing data from ${formatUtcTime(lastUpdatedAt)}.` : ' Showing the last update.'}</p> : null}
+      {!historyOpen && refreshFailed && competition ? <p role="status" className="mt-5 text-[12px] text-[var(--muted)]">Couldn’t refresh.{lastUpdatedAt ? ` Showing data from ${formatUtcTime(lastUpdatedAt)}.` : ' Showing the last update.'}</p> : null}
     </div></ValidatorNamesContext.Provider>
   )
 }
 
 function ArchiveLoading() {
-  return <div aria-busy="true" aria-label="Loading competition"><CompetitionHeader />
+  return <div aria-busy="true" aria-label="Loading competition">
     <section aria-label="Champion history" className="grid min-w-0 gap-4 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4 md:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] md:gap-12 md:p-8">
       <div className="flex flex-col justify-center"><h2 className="text-[14px] text-[var(--muted)]">Champion history</h2><div className="mt-4 h-[88px] w-48 shimmer rounded-md" /><div className="mt-5 h-4 w-56 shimmer rounded" /><div className="mt-2 h-3 w-36 shimmer rounded" /></div>
       <div className="hidden md:block"><div className="text-[14px] text-[var(--platinum)]">Champion score by day <span className="text-[12px] text-[var(--muted-2)]">/100</span></div><div className="mt-3 h-[180px] shimmer rounded-md" /><div className="mt-2 h-3 w-36 shimmer rounded" /></div>
@@ -175,7 +173,7 @@ function Unavailable({ message }: { message: string }) {
   return <p role="status" className="border-b border-[var(--line)] py-10 text-[14px] leading-relaxed text-[var(--muted)]">{message}</p>
 }
 
-function CompetitionHeader({ historyOpen = false, onHistory }: { historyOpen?: boolean; onHistory?: () => void }) {
+function CompetitionHeader({ historyOpen, onHistory }: { historyOpen: boolean; onHistory: () => void }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-4 py-5 md:gap-5 md:py-9">
       <div>
@@ -183,7 +181,7 @@ function CompetitionHeader({ historyOpen = false, onHistory }: { historyOpen?: b
         <p className="mt-2 text-[14px] text-[var(--muted)]">Past submissions, benchmarks and results from the Subnet 71 agent competition.</p>
       </div>
       <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={onHistory} disabled={!onHistory} aria-pressed={historyOpen} className={secondaryButtonClass}>{historyOpen ? 'Back to rounds' : 'Browse history'}</button>
+        <button type="button" onClick={onHistory} aria-pressed={historyOpen} className={secondaryButtonClass}>{historyOpen ? 'Back to rounds' : 'Browse history'}</button>
         <a href="https://github.com/leadpoet/champion_model" target="_blank" rel="noreferrer" className={secondaryButtonClass}>Champion repository</a>
       </div>
     </div>
