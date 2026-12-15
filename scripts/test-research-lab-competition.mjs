@@ -695,6 +695,15 @@ try {
     assert.doesNotMatch(markup, /Not required|No champion was published|Stage1 scored/)
     assert.ok(markup.includes(label), `${status} must use a readable round status`)
   }
+  const cancelledSummary = renderSummary(snapshot.latestRound)
+  assert.match(cancelledSummary, /Scoring incomplete/)
+  assert.doesNotMatch(cancelledSummary, /Awaiting score|Round still in progress|Pending/)
+  const cancelledWithScore = renderSummary({
+    ...snapshot.latestRound, cancelReason: null, baseline: snapshot.latestCompletedRound.baseline,
+  })
+  assert.match(cancelledWithScore, /0\.00/)
+  assert.match(cancelledWithScore, /Provisional score/)
+  assert.doesNotMatch(cancelledWithScore, /Awaiting score|Round still in progress|Pending/)
   const historyMarkup = renderToStaticMarkup(React.createElement(renderedModule.exports.ChampionScoreHistory, { points: history }))
   assert.match(historyMarkup, /Champion score by day/)
   assert.doesNotMatch(historyMarkup, /New champion crowned/, 'every day uses the same marker, so no crowning legend')
@@ -778,6 +787,7 @@ try {
     submissions: [{ ...submissions[0], submissionId: 'score-label-control', status: 'scored', finalScore }],
     round, selectedId, onSelect: () => {},
   }))
+  assert.match(renderScoreTable(snapshot.latestRound, 0), />Provisional score</)
   const provisionalTable = renderScoreTable(activeRound, 0)
   assert.match(provisionalTable, />Provisional score</)
   assert.match(provisionalTable, />0\.00</, 'a provisional zero remains a real score')
@@ -1540,7 +1550,7 @@ try {
   assert.match(component, /inspectionOnly \? \[\] : filterSubmissions/)
   assert.doesNotMatch(component, /Promise\.allSettled\(\[/)
   assert.match(component, /selectedSubmissionIdRef\.current !== requestedSubmissionId/)
-  assert.match(component, /const resultId = selectedSubmission && !reviewExcluded \? selectedSubmission\.submissionId : null/, 'missing and terminal review failures must not request a result')
+  assert.match(component, /const resultId = selectedSubmission && !reviewExcluded && round\.status !== 'cancelled'\s+\? selectedSubmission\.submissionId : null/, 'missing, excluded and cancelled rows must not request a result')
   assert.match(component, /if \(!inspectionOpen \|\| !resultId\) return/)
   assert.ok(component.indexOf('if (!inspectionOpen || !resultId) return') < component.indexOf('fetchReleasedJson(`/api/research-lab/rounds/${encodeURIComponent(requestedRoundId)}/results/'), 'the review exclusion gate must run before the result request')
   assert.match(component, /Last known submissions are shown below/)

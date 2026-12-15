@@ -425,6 +425,24 @@ try {
   assert.equal(count('/results/competitor'), 2, 'the restored row refreshes immediately')
   await unmount()
 
+  // Cancelled rounds can still have public submissions and a released benchmark.
+  const cancelledRound = { ...normalizedRound, status: 'cancelled', evaluationDate: null }
+  benchmarkGated = false
+  respond = url => url.endsWith('/submissions')
+    ? Response.json({ round_id: round.round_id, submissions: [{ ...competitor, status: 'cancelled' }] })
+    : publicResponse(url)
+  await act(async () => { renderer = TestRenderer.create(React.createElement(RoundWorkspace, { round: cancelledRound, active: true }), rendererOptions) })
+  await act(async () => { renderer.root.findByProps({ title: 'competitor' }).props.onClick() })
+  await advance(60_000)
+  assert.equal(count('/results/competitor'), 0, 'cancelled rounds never display result payloads')
+  assert.match(markup(), /This round was cancelled/)
+  assert.match(markup(), /Public ICP 1/)
+  assert.doesNotMatch(markup(), /Date unavailable/)
+  await act(async () => { renderer.update(React.createElement(RoundWorkspace, { round: normalizedRound, active: true })) })
+  assert.equal(count('/results/competitor'), 1, 'result reads resume if the same round is no longer cancelled')
+  await unmount()
+  benchmarkGated = true
+
   // A wrong-round or malformed public response must not replace a last-good table.
   respond = publicResponse
   await act(async () => { renderer = TestRenderer.create(React.createElement(RoundWorkspace, { round: normalizedRound, active: true }), rendererOptions) })
