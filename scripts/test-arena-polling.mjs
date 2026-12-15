@@ -65,7 +65,7 @@ function load(path, extra = '') {
   modules.set(path, module.exports)
   return module.exports
 }
-const { ArenaArchive, CopyableHotkey, RoundWorkspace, CompetitionHistory, CompetitionSelect } = load('src/components/dashboard/ArenaArchive.tsx', '\nexport { CopyableHotkey, RoundWorkspace, CompetitionHistory, CompetitionSelect };')
+const { ArenaArchive, ChampionSummary, CopyableHotkey, RoundWorkspace, CompetitionHistory, CompetitionSelect } = load('src/components/dashboard/ArenaArchive.tsx', '\nexport { ChampionSummary, CopyableHotkey, RoundWorkspace, CompetitionHistory, CompetitionSelect };')
 const { CollectionLab } = load('src/components/dashboard/CollectionLab.tsx')
 const { DashboardClient } = load('src/components/dashboard/DashboardClient.tsx')
 const homeHtml = renderToStaticMarkup(React.createElement(DashboardClient))
@@ -630,7 +630,12 @@ try {
   assert.match(markup(), /First published champion score/)
   assert.doesNotMatch(markup(), /Loading chart|Chart unavailable/)
   await act(async () => { historyToggle().props.onClick() })
+  const chartPoints = () => renderer.root.findByType(ChampionSummary).props.history
+  const initialPoints = chartPoints()
+  const initialOptions = roundSelect().props.options
   await act(async () => { roundSelect().props.onChange(nov6.round_id) })
+  assert.equal(chartPoints(), initialPoints, 'changing the selected round should reuse the same champion series')
+  assert.equal(roundSelect().props.options, initialOptions, 'round selection should reuse the same menu')
   assert.equal(roundSelect().props.value, nov6.round_id)
   assert.ok(calls.some((url) => url.includes(`/rounds/${nov6.round_id}/submissions`)))
   assert.equal(markup().split('Rejected: unsupported claims or evidence').length - 1, 16, 'all eight recorded rejection labels remain visible in desktop and mobile cells')
