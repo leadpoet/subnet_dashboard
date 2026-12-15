@@ -5,6 +5,7 @@ import { Check, ChevronDown, ChevronRight, ChevronUp } from 'lucide-react'
 import * as Popover from '@radix-ui/react-popover'
 import * as Select from '@radix-ui/react-select'
 import { ErrorBoundary } from '@/components/shared/ErrorBoundary'
+import { RetryButton } from '@/components/shared/RetryButton'
 import { useVisiblePolling } from '@/lib/hooks/useVisiblePolling'
 import {
   COMPANY_CHECK_LABELS,
@@ -76,9 +77,13 @@ export function ArenaArchive({ active = true }: { active?: boolean } = {}) {
   const [refreshFailed, setRefreshFailed] = useState(false)
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null)
   const [validatorNames, setValidatorNames] = useState<Record<string, string>>({})
-  const refreshValidatorNames = useCallback(async () => {
-    try { setValidatorNames(normalizeValidatorNames(await fetchJson('/api/metagraph/names'))) }
-    catch { setValidatorNames({}) }
+  const refreshValidatorNames = useCallback(async (signal: AbortSignal) => {
+    try {
+      const response = await fetchJson('/api/metagraph/names', signal)
+      if (!signal.aborted) setValidatorNames(normalizeValidatorNames(response))
+    } catch {
+      if (!signal.aborted) setValidatorNames({})
+    }
   }, [])
   useVisiblePolling(refreshValidatorNames, 300_000, { enabled: active })
   const [rewardStatus, setRewardStatus] = useState<{
@@ -86,9 +91,10 @@ export function ArenaArchive({ active = true }: { active?: boolean } = {}) {
     seats: CompetitionRewardSeats | null
   } | null>(null)
   const [rewardRefreshFailed, setRewardRefreshFailed] = useState(false)
-  const refreshRewardSeats = useCallback(async () => {
+  const refreshRewardSeats = useCallback(async (signal: AbortSignal) => {
     try {
-      const response = await fetchJson('/api/research-lab/current')
+      const response = await fetchJson('/api/research-lab/current', signal)
+      if (signal.aborted) return
       const current = normalizeCompetitionCurrentRound(response)
       const seats = normalizeCompetitionRewardSeats(response)
       if (!current.championRetired && !current.openRoundId && !current.kingHotkey && !seats) {
@@ -97,10 +103,10 @@ export function ArenaArchive({ active = true }: { active?: boolean } = {}) {
       setRewardStatus({ current, seats })
       setRewardRefreshFailed(false)
     } catch {
-      setRewardRefreshFailed(true)
+      if (!signal.aborted) setRewardRefreshFailed(true)
     }
   }, [])
-  useVisiblePolling(refreshRewardSeats, 300_000, { enabled: active })
+  const retryRewards = useVisiblePolling(refreshRewardSeats, 300_000, { enabled: active })
 
   const fetchData = useCallback(async (signal: AbortSignal) => {
     try {
@@ -117,7 +123,7 @@ export function ArenaArchive({ active = true }: { active?: boolean } = {}) {
     }
   }, [])
 
-  useVisiblePolling(fetchData, 60_000, { enabled: active && !historyOpen })
+  const retryRounds = useVisiblePolling(fetchData, 60_000, { enabled: active && !historyOpen })
 
   const roundOptions = !historyOpen && competition ? competitionRoundOptions(competition) : []
   const selectedRound = roundOptions.find((round) => round.roundId === selectedRoundId) ?? roundOptions[0] ?? null
@@ -127,15 +133,28 @@ export function ArenaArchive({ active = true }: { active?: boolean } = {}) {
     <ValidatorNamesContext.Provider value={validatorNames}><div className="w-full pb-12">
       <CompetitionHeader historyOpen={historyOpen} onHistory={() => setHistoryOpen((open) => !open)} />
       {rewardRefreshFailed && rewardStatus && (championRetired || (!historyOpen && selectedRound)) && (
-        <p role="status" className="mb-4 text-sm text-[var(--muted)]">Couldn’t refresh. Last known reward status is shown below.</p>
+        <p role="status" className="mb-4 text-sm text-[var(--muted)]">
+          Couldn’t refresh. Last known reward status is shown below.
+          <RetryButton retry={retryRewards}>Retry rewards</RetryButton>
+        </p>
       )}
       {championRetired && <RewardSeats seats={null} championRetired />}
       {historyOpen ? <CompetitionHistory active={active} /> : !competition ? (
-        refreshFailed ? <Unavailable message="Competition data is temporarily unavailable. This page will retry automatically." /> : <ArchiveLoading />
+        refreshFailed ? (
+          <Unavailable>
+            Competition data is temporarily unavailable. This page will retry automatically.
+            <RetryButton retry={retryRounds}>Retry rounds</RetryButton>
+          </Unavailable>
+        ) : <ArchiveLoading />
       ) : selectedRound ? <>
         {currentRound && <ChampionSummary round={currentChampionRound(competition)} history={competitionChampionHistory(competition)} active={active}
           kingHotkey={currentRound.kingHotkey} championRetired={championRetired} />}
-        {!rewardStatus && rewardRefreshFailed && <Unavailable message="Reward status is temporarily unavailable. This page will retry automatically." />}
+        {!rewardStatus && rewardRefreshFailed && (
+          <Unavailable>
+            Reward status is temporarily unavailable. This page will retry automatically.
+            <RetryButton retry={retryRewards}>Retry rewards</RetryButton>
+          </Unavailable>
+        )}
         {rewardStatus && !championRetired && <>
           <RoundBrief open={competition.openRound} latest={competition.latestCompletedRound}
             replacementCutoff={currentRound?.openRoundId === competition.openRound?.roundId ? currentRound?.replacementCutoff ?? null : null} />
@@ -148,7 +167,12 @@ export function ArenaArchive({ active = true }: { active?: boolean } = {}) {
         <RoundSummary round={selectedRound} />
         <RoundWorkspace key={selectedRound.roundId} round={selectedRound} active={active} />
       </> : <p className="border-b border-[var(--line)] py-12 text-[14px] text-[var(--muted)]">No production competition round is available.</p>}
-      {!historyOpen && refreshFailed && competition ? <p role="status" className="mt-5 text-[12px] text-[var(--muted)]">Couldn’t refresh.{lastUpdatedAt ? ` Showing data from ${formatUtcTime(lastUpdatedAt)}.` : ' Showing the last update.'}</p> : null}
+      {!historyOpen && refreshFailed && competition && (
+        <p role="status" className="mt-5 text-[12px] text-[var(--muted)]">
+          Couldn’t refresh.{lastUpdatedAt ? ` Showing data from ${formatUtcTime(lastUpdatedAt)}.` : ' Showing the last update.'}
+          <RetryButton retry={retryRounds}>Retry rounds</RetryButton>
+        </p>
+      )}
     </div></ValidatorNamesContext.Provider>
   )
 }
@@ -169,8 +193,8 @@ function SubmissionRowsLoading() {
   return <div aria-label="Loading submissions" role="status" className="overflow-hidden rounded-lg border border-[var(--line)]"><div className="h-10 bg-[var(--surface)]" />{[0, 1, 2, 3, 4].map((row) => <div key={row} className="grid grid-cols-[2fr_2fr_1fr] gap-5 border-t border-[var(--line)] px-4 py-4"><div className="h-4 shimmer rounded" /><div className="h-4 shimmer rounded" /><div className="h-4 shimmer rounded" /></div>)}</div>
 }
 
-function Unavailable({ message }: { message: string }) {
-  return <p role="status" className="border-b border-[var(--line)] py-10 text-[14px] leading-relaxed text-[var(--muted)]">{message}</p>
+function Unavailable({ children }: { children: ReactNode }) {
+  return <p role="status" className="border-b border-[var(--line)] py-10 text-[14px] leading-relaxed text-[var(--muted)]">{children}</p>
 }
 
 function CompetitionHeader({ historyOpen, onHistory }: { historyOpen: boolean; onHistory: () => void }) {
@@ -521,7 +545,7 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
     }
   }, [roundId])
 
-  useVisiblePolling(refreshRound, 60_000, { enabled: active })
+  const retrySubmissions = useVisiblePolling(refreshRound, 60_000, { enabled: active })
 
   // The table needs only submissions. Fetch the benchmark and evaluation when
   // opened, so slow detail reads cannot hold up the main view or its refresh.
@@ -614,15 +638,19 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
   const selectedCodeFile = code?.files.find((file) => file.path === selectedFile) ?? code?.files[0] ?? null
 
   const selectedMiner = selectedSubmission ? competitionSubmissionMiner(selectedSubmission, round) : null
+  const retry = roundError && <RetryButton retry={retrySubmissions}>Retry submissions</RetryButton>
   const inspection = inspectionOpen ? <div className="p-4 sm:p-6" aria-label="Submission evaluation">
     <div className="mb-6 flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><h3 className="text-[14px] text-[var(--white)]">Agent evaluation</h3><p className="mt-1 text-[12px] text-[var(--muted)]">{formatUtcDate(round.evaluationDate)}</p><p className="mt-2 break-all font-mono text-[12px] text-[var(--muted-2)]">Submission · {selectedSubmission.submissionId}</p><p className="mt-1 break-all font-mono text-[12px] text-[var(--muted-2)]">{selectedMiner ? `Miner hotkey · ${selectedMiner}` : 'Run by organizer'}</p></div><button type="button" onClick={() => { setExpanded(false); document.getElementById(`evaluation-toggle-${selectedSubmission.submissionId}`)?.focus() }} className={`${inspectionOnly ? 'hidden' : ''} ${secondaryButtonClass}`}>Close evaluation</button></div>
     <div className="mb-4 text-[12px] text-[var(--muted)]"><SubmissionStatus submission={selectedSubmission} round={round} /></div>
     <EvaluationRunSummary submission={selectedSubmission} />
-    {inspectionOnly && roundError && <InlineNotice>Refresh unavailable. Last known submission shown.</InlineNotice>}
+    {inspectionOnly && roundError && <InlineNotice>Refresh unavailable. Last known submission shown.{retry}</InlineNotice>}
     {benchmark && benchmarkState === 'error' && <InlineNotice>Refresh unavailable. Last known benchmark shown.</InlineNotice>}
     <div className="grid min-w-0 grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1.5fr)_minmax(260px,0.5fr)]"><PublishedResults benchmark={benchmark} benchmarkState={benchmark ? 'available' : benchmarkState} results={results} resultsState={resultsState} round={round} submission={selectedSubmission} /><SourcePanel submission={selectedSubmission} cancelled={round.status === 'cancelled'} code={code} codeState={codeState} selectedFile={selectedCodeFile} onSelectFile={setSelectedFile} onRequest={() => void requestCode()} /></div>
   </div> : null
-  if (inspectionOnly) return roundLoading ? <div className="p-5"><SubmissionRowsLoading /></div> : inspection ?? <InlineNotice>{roundError ?? 'Submission details are unavailable.'}</InlineNotice>
+  if (inspectionOnly) {
+    if (roundLoading) return <div className="p-5"><SubmissionRowsLoading /></div>
+    return inspection ?? <InlineNotice>{roundError ?? 'Submission details are unavailable.'}{retry}</InlineNotice>
+  }
   const hasFilters = query !== '' || statusFilter !== 'all'
   const countLabel = hasFilters
     ? (filtered.length === 1 ? 'match' : 'matches')
@@ -639,7 +667,12 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
         className="h-11 shrink-0 self-end rounded-md px-3 text-[12px] text-[var(--muted)] transition-colors enabled:hover:bg-white/5 enabled:hover:text-[var(--white)] disabled:opacity-50"
       >Clear filters</button>
     </div>
-    {roundError ? <div className="mb-3"><InlineNotice>{submissionSnapshot === null ? 'Submissions are temporarily unavailable. Retrying automatically.' : `${roundError} Last known submissions are shown below.`}</InlineNotice></div> : null}
+    {roundError && <div className="mb-3">
+      <InlineNotice>
+        {submissionSnapshot === null ? 'Submissions are temporarily unavailable. Retrying automatically.' : `${roundError} Last known submissions are shown below.`}
+        {retry}
+      </InlineNotice>
+    </div>}
     {roundLoading && <SubmissionRowsLoading />}
     {!roundLoading && submissionSnapshot && (filtered.length ? <>
       <SubmissionTable
@@ -1063,7 +1096,7 @@ function fetchRoundSubmissions(roundId: string) {
   return request
 }
 
-async function fetchJson(url: string, signal?: AbortSignal): Promise<unknown> {
+async function fetchJson(url: string, signal: AbortSignal): Promise<unknown> {
   const response = await fetch(url, { signal, cache: 'no-store', headers: { Accept: 'application/json' } })
   if (!response.ok) throw new Error(`Request failed (${response.status})`)
   return response.json()

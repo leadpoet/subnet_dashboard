@@ -4,6 +4,7 @@ import { useCallback, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import { ENROLLMENT_GUIDE, KEY_PRIVACY_NOTICE, SALES_AGENT, isCollectionStatus, type CollectionStatus } from '@/lib/collection'
 import { MinerContributions } from '@/components/dashboard/MinerContributions'
+import { RetryButton } from '@/components/shared/RetryButton'
 import { useVisiblePolling } from '@/lib/hooks/useVisiblePolling'
 
 const steps = [
@@ -55,10 +56,7 @@ export function CollectionLab({ active = true }: { active?: boolean }) {
 
 function CollectionStatusPanel({ active }: { active: boolean }) {
   const [status, setStatus] = useState<CollectionStatus | null>(null)
-  const [attempt, setAttempt] = useState(0)
-  const [failedAttempt, setFailedAttempt] = useState<number | null>(null)
-  const refreshFailed = failedAttempt !== null
-  const retrying = refreshFailed && failedAttempt !== attempt
+  const [refreshFailed, setRefreshFailed] = useState(false)
 
   const refresh = useCallback(async (signal: AbortSignal) => {
     try {
@@ -68,12 +66,12 @@ function CollectionStatusPanel({ active }: { active: boolean }) {
       if (signal.aborted) return
       if (!isCollectionStatus(data)) throw new Error('Invalid status')
       setStatus(data)
-      setFailedAttempt(null)
+      setRefreshFailed(false)
     } catch {
-      if (!signal.aborted) setFailedAttempt(attempt)
+      if (!signal.aborted) setRefreshFailed(true)
     }
-  }, [attempt])
-  useVisiblePolling(refresh, 60_000, { enabled: active })
+  }, [])
+  const retryStatus = useVisiblePolling(refresh, 60_000, { enabled: active })
 
   const pending = refreshFailed ? 'Unavailable' : 'Checking…'
   const activity = status ? (status.running_runs === 0 ? 'Idle' : `${status.running_runs.toLocaleString('en-US')} running`) : pending
@@ -92,11 +90,7 @@ function CollectionStatusPanel({ active }: { active: boolean }) {
       </dl>
       <p role="status" className="mt-4 text-xs leading-relaxed text-[var(--muted-2)]">
         {statusMessage(status, refreshFailed)}
-        {refreshFailed && (
-          <button type="button" className="ml-2 underline" disabled={retrying} onClick={() => setAttempt(attempt + 1)}>
-            {retrying ? 'Retrying…' : 'Retry status'}
-          </button>
-        )}
+        {refreshFailed && <RetryButton retry={retryStatus}>Retry status</RetryButton>}
       </p>
     </section>
   )
