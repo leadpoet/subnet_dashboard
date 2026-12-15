@@ -10,7 +10,7 @@ import { ErrorBoundary } from '@/components/shared/ErrorBoundary'
 type DashboardTab = 'research-lab' | 'faq'
 
 const triggerClass = 'relative inline-flex h-10 shrink-0 items-center whitespace-nowrap px-1 text-sm font-medium text-[var(--muted-2)] transition-colors duration-200 hover:text-[var(--platinum)] focus-visible:text-[var(--platinum)] data-[state=active]:text-[var(--white)]'
-const panelClass = 'outline-none data-[state=inactive]:hidden data-[state=active]:animate-in data-[state=active]:fade-in-0 data-[state=active]:duration-300'
+const panelClass = 'outline-none data-[state=inactive]:hidden'
 
 export function DashboardClient({ initialTab = 'research-lab' }: { initialTab?: DashboardTab }) {
   const [activeTab, setActiveTab] = useState(initialTab)
