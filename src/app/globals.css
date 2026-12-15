@@ -71,21 +71,6 @@
   }
 }
 
-/* Live data pulse: fades in/out behind a small dot.
-   The transform-box / transform-origin pair is critical: SVG elements
-   default to (0,0) as the transform origin, which would scale the
-   element away from its own center. These two properties make the
-   scale animation pulse in place on both HTML and SVG. */
-@keyframes live-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.4; transform: scale(1.25); }
-}
-.live-pulse {
-  animation: live-pulse 2s ease-in-out infinite;
-  transform-box: fill-box;
-  transform-origin: center;
-}
-
 /* Shimmer for loading skeletons */
 @keyframes shimmer {
   0% { background-position: -200% 0; }
@@ -113,50 +98,11 @@
   transition: box-shadow 160ms ease-out, border-color 160ms ease-out;
 }
 
-/* Hide scrollbars but keep scrollability. Used for filter pill rows. */
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
-}
-.no-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
-}
-
-/* Custom scrollbar styling: warm neutral, low contrast */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: #25252b transparent;
-}
-
-*::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-*::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-*::-webkit-scrollbar-thumb {
-  background-color: #25252b;
-  border-radius: 4px;
-}
-
-*::-webkit-scrollbar-thumb:hover {
-  background-color: #35353c;
-}
-
-*::-webkit-scrollbar-corner {
-  background: transparent;
-}
-
-/* Hide scrollbar on mobile */
-@media (max-width: 768px) {
+/* Leave mobile scrollbars to the browser. */
+@media (width > 768px) {
   * {
-    scrollbar-width: none;
-  }
-  *::-webkit-scrollbar {
-    display: none;
+    scrollbar-width: thin;
+    scrollbar-color: #25252b transparent;
   }
 }
 
@@ -254,8 +200,7 @@ button:focus-visible,
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dashboard-surface *, .dashboard-surface *::after,
-  .dashboard-popover *, .dashboard-popover *::after {
+  *, *::before, *::after {
     animation: none !important;
     transition: none !important;
   }

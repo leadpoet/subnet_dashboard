@@ -20,7 +20,7 @@ export function AdminHeaderActions() {
         </button>
       </form>
       <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] uppercase tracking-[0.14em] bg-gold-soft border-gold-soft border text-gold">
-        <span className="dot-gold inline-block h-1 w-1 rounded-full live-pulse" />
+        <span className="dot-gold inline-block h-1 w-1 rounded-full" />
         Internal only
       </span>
     </>
