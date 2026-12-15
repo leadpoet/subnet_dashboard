@@ -334,12 +334,20 @@ try {
   await act(async () => { refresh.resolve(new Response(null, { status: 502 })) })
   assert.match(markup(), /Refresh unavailable/)
   const retry = deferred()
-  respond = () => retry.promise
+  respond = async url => {
+    if (!url.endsWith('/miners')) return originalRespond(url)
+    await retry.promise
+    return Response.json(feed)
+  }
+  const beforeMinerRecovery = count('/miners')
+  await advance(60_000)
+  assert.equal(count('/miners'), beforeMinerRecovery + 1)
   await act(async () => { pageButton('Retry').props.onClick() })
+  assert.equal(count('/miners'), beforeMinerRecovery + 1, 'Retry should join the current miner page request')
   assert.equal(renderer.root.findByType('table').props['aria-busy'], true, 'same-page retry must be busy')
   assert.ok(table().includes(keyA) && pageButton('Next').props.disabled)
   assert.match(cellText(renderer.root), /Loading page 1…/)
-  await act(async () => { retry.resolve(Response.json(feed)) })
+  await act(async () => { retry.resolve() })
   assert.equal(renderer.root.findByType('table').props['aria-busy'], false)
   assert.ok(!pageButton('Next').props.disabled && !pageButton('Retry'))
   respond = originalRespond
@@ -1058,8 +1066,16 @@ try {
   assert.equal(renderer.root.findByProps({ 'aria-live': 'polite' }).children.at(-1), '1')
   assert.match(markup(), /NewMiner/)
   assert.match(markup(), /Showing the last available history/)
-  pageFailure = false
+  const beforeManualRetry = calls.length
   await act(async () => { buttonWith('Retry').props.onClick() })
+  assert.equal(calls.length, beforeManualRetry + 1, 'Retry starts a read immediately when idle')
+  assert.match(markup(), /Showing the last available history/)
+  pageFailure = false
+  const beforeHistoryRecovery = calls.length
+  await advance(300_000)
+  assert.equal(calls.length, beforeHistoryRecovery + 1)
+  await act(async () => { buttonWith('Retry').props.onClick() })
+  assert.equal(calls.length, beforeHistoryRecovery + 1, 'Retry should join the current history page request')
   assert.equal(cellText(renderer.root.findByProps({ 'aria-live': 'polite' })), 'Loading page 2…')
   assert.match(markup(), /NewMiner/, 'keep the last confirmed rows until the page arrives')
   assert.ok(pageButton('Next').props.disabled)
