@@ -623,18 +623,19 @@ try {
   assert.equal(calls.some((url) => url.includes(reigning.round_id)), false, 'a published champion needs no separate submission lookup')
   assert.equal(roundSelect().props.value, nov7.round_id, 'the initial view retains the latest round')
   const renderedText = (node) => node.children.map((child) => typeof child === 'string' ? child : renderedText(child)).join('')
-  const championBeforeSelection = renderedText(renderer.root.findByProps({ 'aria-label': 'Current champion' }))
   assert.equal(chartLoads, 0, 'a populated but collapsed chart is also deferred')
   await act(async () => { historyToggle().props.onClick() })
   assert.equal(chartLoads, 1, 'a visible score series loads the chart')
   assert.match(markup(), /First published champion score/)
   assert.doesNotMatch(markup(), /Loading chart|Chart unavailable/)
-  await act(async () => { historyToggle().props.onClick() })
-  const chartPoints = () => renderer.root.findByType(ChampionSummary).props.history
-  const initialPoints = chartPoints()
+  const Plot = load('src/components/dashboard/ScoreHistoryPlot.tsx').default
+  const plot = () => renderer.root.findByType(Plot).props
+  const championBeforeSelection = renderedText(renderer.root.findByProps({ 'aria-label': 'Current champion' }))
+  const initialPlot = plot()
   const initialOptions = roundSelect().props.options
   await act(async () => { roundSelect().props.onChange(nov6.round_id) })
-  assert.equal(chartPoints(), initialPoints, 'changing the selected round should reuse the same champion series')
+  assert.equal(plot().points, initialPlot.points, 'changing the selected round should reuse the same champion series')
+  assert.ok(plot() === initialPlot, 'changing the selected round should not redraw the visible chart')
   assert.equal(roundSelect().props.options, initialOptions, 'round selection should reuse the same menu')
   assert.equal(roundSelect().props.value, nov6.round_id)
   assert.ok(calls.some((url) => url.includes(`/rounds/${nov6.round_id}/submissions`)))
@@ -651,8 +652,11 @@ try {
   }
   assert.equal(calls.some((url) => url.includes('/results/') || url.endsWith('/code')), false, 'review exclusions do not fetch result or source data')
   assert.equal(renderedText(renderer.root.findByProps({ 'aria-label': 'Current champion' })), championBeforeSelection, 'choosing an evaluation day must not replace the current champion')
-  recentSnapshot = { ...recentSnapshot, latest_round: nov8, rounds: [nov8, nov7, nov6, reigning] }
+  const updated = { ...reigning, champion: { ...reigning.champion, final_score: 89 } }
+  recentSnapshot = { ...recentSnapshot, latest_round: nov8, latest_completed_round: updated, rounds: [nov8, nov7, nov6, updated] }
   await advance(60_000)
+  assert.equal(plot().points[0].score, 89, 'an updated champion score must reach the visible chart')
+  await act(async () => { historyToggle().props.onClick() })
   assert.equal(roundSelect().props.value, nov6.round_id, 'polling preserves a deliberate recent-round selection')
   assert.match(markup(), /no code violation was confirmed/)
   recentSnapshot = { ...recentSnapshot, rounds: [nov8, nov7, reigning] }

@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, Suspense, lazy, createContext, useCallback, useContext, useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { Fragment, Suspense, lazy, memo, createContext, useCallback, useContext, useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { Check, ChevronDown, ChevronRight, ChevronUp } from 'lucide-react'
 import * as Popover from '@radix-ui/react-popover'
 import * as Select from '@radix-ui/react-select'
@@ -458,7 +458,7 @@ function RoundDetail({ label, note, children }: { label: string; note?: ReactNod
   return <div className="min-w-0"><dt className="text-[12px] text-[var(--muted)]">{label}</dt><dd className="mt-1.5 text-[14px] text-[var(--platinum)]">{children}{note ? <span className="mt-1 block text-[12px] leading-relaxed text-[var(--muted)]">{note}</span> : null}</dd></div>
 }
 
-function ChampionScoreHistory({ points }: { points: CompetitionScoreHistoryPoint[] }) {
+const ChampionScoreHistory = memo(function ChampionScoreHistory({ points }: { points: CompetitionScoreHistoryPoint[] }) {
   return <div className="min-w-0" role="region" aria-label="Champion score by day">
     <h3 className="text-[14px] text-[var(--platinum)]">Champion score by day <span className="text-[12px] text-[var(--muted-2)]">/100</span></h3>
     {points.length ? <>
@@ -472,7 +472,7 @@ function ChampionScoreHistory({ points }: { points: CompetitionScoreHistoryPoint
       <p className="mt-2 text-[12px] text-[var(--muted)]">{points.length === 1 ? 'First published champion score' : `${formatHistoryDate(points[0].timestamp)} – ${formatHistoryDate(points[points.length - 1].timestamp)} · UTC`} · The champion’s score on each day’s ICPs.</p>
     </> : <div className="mt-3 flex h-[180px] items-center justify-center rounded-md border border-dashed border-[var(--line)] text-[12px] text-[var(--muted-2)]">No champion scores yet.</div>}
   </div>
-}
+})
 
 function ScoreHistoryTooltip({ active, payload }: { active?: boolean; payload?: ReadonlyArray<{ payload?: CompetitionScoreHistoryPoint }> }) {
   const point = payload?.[0]?.payload
