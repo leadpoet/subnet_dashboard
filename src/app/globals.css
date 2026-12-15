@@ -1,7 +1,4 @@
 @import "tailwindcss" source("..");
-@import "tw-animate-css";
-
-@custom-variant dark (&:is(.dark *));
 
 @theme inline {
   --color-background: var(--background);
@@ -234,6 +231,14 @@ body::before {
 
 .dashboard-surface { background: var(--canvas); color-scheme: dark; }
 .dashboard-popover { background: var(--surface); }
+
+@keyframes tab-fade {
+  from { opacity: 0; }
+}
+
+.dashboard-surface [role="tabpanel"][data-state="active"] {
+  animation: tab-fade 300ms ease;
+}
 
 .dashboard-surface [role="tab"][data-state="active"]::after {
   content: "";
