@@ -574,8 +574,14 @@ try {
 
   // A failed submissions poll keeps the existing snapshot and its in-flight result.
   const heldResult = deferred()
+  const heldBenchmark = deferred()
   let resultSignal
+  let benchmarkSignal
   respond = (url, options) => {
+    if (url.endsWith('/benchmark')) {
+      benchmarkSignal = options.signal
+      return heldBenchmark.promise
+    }
     if (url.endsWith('/results/competitor')) {
       resultSignal = options?.signal
       return heldResult.promise
@@ -593,8 +599,18 @@ try {
   assert.equal(resultSignal.aborted, false)
   await act(async () => { competitorButton().props.onClick() })
   assert.equal(resultSignal.aborted, true, 'collapse should cancel the network request')
-  await act(async () => { heldResult.resolve(publicResponse('/rounds/' + round.round_id + '/results/competitor')) })
+  assert.equal(benchmarkSignal?.aborted, true, 'collapse should also cancel the benchmark')
+  await act(async () => {
+    heldResult.resolve(publicResponse('/rounds/' + round.round_id + '/results/competitor'))
+    heldBenchmark.resolve(publicResponse('/rounds/' + round.round_id + '/benchmark'))
+  })
   assert.doesNotMatch(markup(), /Agent evaluation/)
+  const freshBenchmark = deferred()
+  respond = url => url.endsWith('/benchmark') ? freshBenchmark.promise : publicResponse(url)
+  await act(async () => { competitorButton().props.onClick() })
+  assert.doesNotMatch(markup(), /Public ICP 1/, 'a cancelled response must not populate the reopened evaluation')
+  await act(async () => { freshBenchmark.resolve(publicResponse('/rounds/' + round.round_id + '/benchmark')) })
+  assert.match(markup(), /Public ICP 1/)
   await unmount()
 
   // A published benchmark may be retained through a transport failure. A

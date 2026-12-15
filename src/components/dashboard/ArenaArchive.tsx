@@ -482,8 +482,6 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
   const [resultsState, setResultsState] = useState<ReleaseState>('idle')
   const [source, setSource] = useState<CompetitionCode | 'idle' | 'loading' | 'gated' | 'error'>('idle')
   const [selectedFile, setSelectedFile] = useState<string | null>(null)
-  const roundRequestRef = useRef(0)
-  const benchmarkRequestRef = useRef(0)
   const selectedSubmissionIdRef = useRef(initialSubmissionId)
   const selectSubmission = useCallback((submissionId: string | null) => {
     if (selectedSubmissionIdRef.current === submissionId) return
@@ -503,14 +501,13 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
     setBenchmarkState('loading')
     setSubmissions(null)
     selectSubmission(initialSubmissionId)
-    return () => { roundRequestRef.current += 1; benchmarkRequestRef.current += 1 }
   }, [roundId, selectSubmission, initialSubmissionId, inspectionOnly])
 
-  const refreshRound = useCallback(async () => {
-    const request = ++roundRequestRef.current
+  const refreshRound = useCallback(async (signal: AbortSignal) => {
     try {
+      // RoundBrief can share this download. Ignore obsolete results only for this consumer.
       const next = await fetchRoundSubmissions(roundId)
-      if (request !== roundRequestRef.current) return
+      if (signal.aborted) return
       if (next) {
         setSubmissions(next)
         setRoundError(null)
@@ -519,7 +516,7 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
         setRoundError('Latest submission refresh did not return public data.')
       }
     } catch (requestError) {
-      if (request !== roundRequestRef.current) return
+      if (signal.aborted) return
       setRoundError(`Latest submission refresh failed: ${errorMessage(requestError, 'request failed')}`)
     }
   }, [roundId])
@@ -528,11 +525,10 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
 
   // The table needs only submissions. Fetch the benchmark and evaluation when
   // opened, so slow detail reads cannot hold up the main view or its refresh.
-  const refreshBenchmark = useCallback(async () => {
-    const request = ++benchmarkRequestRef.current
+  const refreshBenchmark = useCallback(async (signal: AbortSignal) => {
     try {
-      const response = await fetchReleasedJson(`/api/research-lab/rounds/${encodeURIComponent(roundId)}/benchmark`)
-      if (request !== benchmarkRequestRef.current) return
+      const response = await fetchReleasedJson(`/api/research-lab/rounds/${encodeURIComponent(roundId)}/benchmark`, signal)
+      if (signal.aborted) return
       if (response.state === 'gated') {
         setBenchmark(null)
         setBenchmarkState('gated')
@@ -542,7 +538,7 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
       if (next) setBenchmark(next)
       setBenchmarkState(next ? 'available' : 'error')
     } catch {
-      if (request === benchmarkRequestRef.current) setBenchmarkState('error')
+      if (!signal.aborted) setBenchmarkState('error')
     }
   }, [roundId, icpSetDate, publicAt, benchmarkIcpCount])
 
