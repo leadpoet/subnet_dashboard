@@ -307,8 +307,9 @@ export const DEFAULT_REPO_URL = 'https://github.com/leadpoet/leadpoet-sales-agen
 
 export function normalizeCompetitionSnapshot(value: unknown): CompetitionSnapshot | null {
   const source = record(value)
-  if (!source) return null
-  const rounds = records(source.rounds).map(normalizeRound).filter(isPresent)
+  if (!source || !Array.isArray(source.rounds)) return null
+  const rounds = source.rounds.map((row) => normalizeRound(record(row)))
+  if (!rounds.every(isPresent)) return null
   const byId = new Map(rounds.map((round) => [round.roundId, round]))
   const resolveRound = (candidate: unknown) => {
     const normalized = normalizeRound(record(candidate))

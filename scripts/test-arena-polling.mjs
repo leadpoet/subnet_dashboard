@@ -1021,6 +1021,30 @@ try {
   assert.equal(count('/current'), 2)
   await unmount()
 
+  // A successful HTTP status can still carry an incomplete round list.
+  let roundList
+  respond = url => url.endsWith(competitionPath)
+    ? Response.json({ ...snapshot, latest_round: null, rounds: roundList })
+    : publicResponse(url)
+  await act(async () => { renderer = TestRenderer.create(React.createElement(ArenaArchive), rendererOptions) })
+  assert.ok(retryButton('Retry rounds'), 'a missing list is unavailable')
+  assert.doesNotMatch(markup(), /No production competition round/)
+  roundList = [round]
+  await act(async () => { retryButton('Retry rounds').props.onClick() })
+  assert.match(markup(), /5Competitor/)
+  for (const invalid of [null, [{}], [round, null]]) {
+    roundList = invalid
+    await advance(60_000)
+    assert.match(markup(), /Showing data from/)
+    assert.match(markup(), /5Competitor/)
+    assert.ok(retryButton('Retry rounds'))
+  }
+  roundList = []
+  await act(async () => { retryButton('Retry rounds').props.onClick() })
+  assert.match(markup(), /No production competition round/)
+  assert.doesNotMatch(markup(), /5Competitor|Showing data from|Retry rounds/)
+  await unmount()
+
   const archiveSignals = []
   const background = deferred()
   respond = (url, { signal }) => {
