@@ -428,6 +428,11 @@ function rewardReductionReason(reduction: CompetitionRewardSeatReduction, seat: 
 function RoundSummary({ round }: { round: CompetitionRoundSummary }) {
   const baselineScore = round.baseline?.finalScore ?? null
   const evaluationComplete = round.status === 'published'
+  const cancelled = round.status === 'cancelled'
+  let scoreNote = 'Round still in progress'
+  if (evaluationComplete) scoreNote = round.publishedAt ? `Published ${formatUtc(round.publishedAt)}` : 'Published result'
+  if (round.status === 'scored') scoreNote = 'Final result pending'
+  if (cancelled) scoreNote = 'Provisional score'
   return (
     <section aria-label="Selected round" className="mt-6 md:mt-8 border-y border-[var(--line)]">
       <div className="grid gap-3 py-4 sm:grid-cols-[1fr_2fr] sm:gap-8 sm:py-5">
@@ -440,9 +445,13 @@ function RoundSummary({ round }: { round: CompetitionRoundSummary }) {
       <details className="group border-t border-[var(--line)]">
         <summary className="flex cursor-pointer list-none items-center justify-between py-3 text-[12px] text-[var(--muted)] transition-colors hover:text-[var(--white)] [&::-webkit-details-marker]:hidden">Round details<ChevronDown aria-hidden className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180" /></summary>
         <dl className="grid grid-cols-2 gap-x-4 gap-y-5 pb-5 pt-1 sm:grid-cols-[calc((100%-2rem)/3+1rem)_minmax(0,1fr)_minmax(0,1fr)]">
-          <RoundDetail label="Defending champion score" note={baselineScore === null ? null : evaluationComplete ? (round.publishedAt ? `Published ${formatUtc(round.publishedAt)}` : 'Published result') : round.status === 'scored' ? 'Final result pending' : 'Round still in progress'}>{baselineScore === null ? 'Awaiting score' : formatCompetitionScore(baselineScore)}</RoundDetail>
+          {(!cancelled || baselineScore !== null) && (
+            <RoundDetail label="Defending champion score" note={baselineScore === null ? null : scoreNote}>
+              {baselineScore === null ? 'Awaiting score' : formatCompetitionScore(baselineScore)}
+            </RoundDetail>
+          )}
           {round.champion ? <RoundDetail label="Champion" note={<>{championMetricDetail(round, round.champion.finalScore)}{round.promotionStatus === 'superseded' ? <> This round’s champion was not promoted because a newer evaluation day was published.</> : null}</>}><span className="font-mono">{shortId(round.champion.minerHotkey)}</span></RoundDetail>
-            : round.cancelReason ? <RoundDetail label="Promotion" note={humanize(round.cancelReason)}>No champion was published</RoundDetail>
+            : cancelled || round.cancelReason ? <RoundDetail label="Promotion" note={round.cancelReason && humanize(round.cancelReason)}>No champion was published</RoundDetail>
               : <RoundDetail label="Promotion" note={evaluationComplete ? 'No new champion was published' : null}>{evaluationComplete ? (round.promotionStatus ?? 'not_required') === 'not_required' && baselineScore !== null ? 'Champion held' : humanize(round.promotionStatus ?? 'not required') : 'Pending'}</RoundDetail>}
           <RoundDetail label="Promotion margin">+{formatCompetitionScore(round.promotionMargin)} points</RoundDetail>
           {round.submissionCutoff ? <RoundDetail label="Submissions close">{formatUtc(round.submissionCutoff)}</RoundDetail> : null}
@@ -591,7 +600,8 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
 
   // A failed table poll retains its snapshot. Keep the matching result request
   // alive until a new snapshot arrives or the user closes this evaluation.
-  const resultId = selectedSubmission && !reviewExcluded ? selectedSubmission.submissionId : null
+  const resultId = selectedSubmission && !reviewExcluded && round.status !== 'cancelled'
+    ? selectedSubmission.submissionId : null
   useEffect(() => {
     if (!inspectionOpen || !resultId) return
     const requestedRoundId = roundId
@@ -653,7 +663,7 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
   const selectedMiner = selectedSubmission ? competitionSubmissionMiner(selectedSubmission, round) : null
   const retry = roundError && <RetryButton retry={retrySubmissions}>Retry submissions</RetryButton>
   const inspection = inspectionOpen ? <div className="p-4 sm:p-6" aria-label="Submission evaluation">
-    <div className="mb-6 flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><h3 className="text-[14px] text-[var(--white)]">Agent evaluation</h3><p className="mt-1 text-[12px] text-[var(--muted)]">{formatUtcDate(round.evaluationDate)}</p><p className="mt-2 break-all font-mono text-[12px] text-[var(--muted-2)]">Submission · {selectedSubmission.submissionId}</p><p className="mt-1 break-all font-mono text-[12px] text-[var(--muted-2)]">{selectedMiner ? `Miner hotkey · ${selectedMiner}` : 'Run by organizer'}</p></div><button type="button" onClick={() => { setExpanded(false); document.getElementById(`evaluation-toggle-${selectedSubmission.submissionId}`)?.focus() }} className={`${inspectionOnly ? 'hidden' : ''} ${secondaryButtonClass}`}>Close evaluation</button></div>
+    <div className="mb-6 flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><h3 className="text-[14px] text-[var(--white)]">Agent evaluation</h3>{round.evaluationDate && <p className="mt-1 text-[12px] text-[var(--muted)]">{formatUtcDate(round.evaluationDate)}</p>}<p className="mt-2 break-all font-mono text-[12px] text-[var(--muted-2)]">Submission · {selectedSubmission.submissionId}</p><p className="mt-1 break-all font-mono text-[12px] text-[var(--muted-2)]">{selectedMiner ? `Miner hotkey · ${selectedMiner}` : 'Run by organizer'}</p></div><button type="button" onClick={() => { setExpanded(false); document.getElementById(`evaluation-toggle-${selectedSubmission.submissionId}`)?.focus() }} className={`${inspectionOnly ? 'hidden' : ''} ${secondaryButtonClass}`}>Close evaluation</button></div>
     <div className="mb-4 text-[12px] text-[var(--muted)]"><SubmissionStatus submission={selectedSubmission} round={round} /></div>
     <EvaluationRunSummary submission={selectedSubmission} />
     {inspectionOnly && roundError && <InlineNotice>Refresh unavailable. Last known submission shown.{retry}</InlineNotice>}
@@ -669,7 +679,7 @@ function RoundWorkspace({ round, active, initialSubmissionId = null, inspectionO
     ? (filtered.length === 1 ? 'match' : 'matches')
     : (filtered.length === 1 ? 'submission' : 'submissions')
   return <section className="pt-6 md:pt-10" aria-label="Current submissions">
-    <div className="mb-5 flex items-end justify-between gap-4"><div><h2 className="font-display text-[20px] font-medium tracking-[-0.025em] text-[var(--platinum)]">Submissions</h2><p className="mt-1 text-[12px] text-[var(--muted-2)]">{formatUtcDate(round.evaluationDate)}</p></div><span className="font-mono text-[12px] text-[var(--muted)]">{submissionSnapshot === null ? roundLoading ? 'Loading…' : 'Unavailable' : `${submissions.length} total`}</span></div>
+    <div className="mb-5 flex items-end justify-between gap-4"><div><h2 className="font-display text-[20px] font-medium tracking-[-0.025em] text-[var(--platinum)]">Submissions</h2>{round.evaluationDate && <p className="mt-1 text-[12px] text-[var(--muted-2)]">{formatUtcDate(round.evaluationDate)}</p>}</div><span className="font-mono text-[12px] text-[var(--muted)]">{submissionSnapshot === null ? roundLoading ? 'Loading…' : 'Unavailable' : `${submissions.length} total`}</span></div>
     <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end">
       <label className="min-w-0 flex-1"><span className={filterLabelClass}>Find your miner</span><input ref={searchInputRef} type="search" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0) }} placeholder="Miner hotkey or submission" className={filterClass} /></label>
       <div className="sm:w-48"><span className={filterLabelClass}>Submission status</span><CompetitionSelect label="Submission status" value={statusFilter} onChange={(value) => { setStatusFilter(value); setPage(0) }} options={submissionStatusOptions} /></div>
@@ -938,7 +948,9 @@ function HistoryResults({ active, target, onNavigate }: {
 }
 
 function SubmissionTable({ submissions, round, selectedId, onSelect, expandedContent }: { submissions: CompetitionSubmission[]; round: CompetitionRoundSummary; selectedId: string | null; onSelect: (submissionId: string) => void; expandedContent?: ReactNode }) {
-  const provisional = !['open', 'published', 'cancelled'].includes(round.status)
+  const provisional = round.status === 'cancelled'
+    ? submissions.some((submission) => submission.finalScore !== null)
+    : round.status !== 'open' && round.status !== 'published'
   return (
     <div className="overflow-x-auto rounded-lg border border-[var(--line)]">
       <table className="w-full table-fixed border-collapse text-left">
@@ -991,9 +1003,13 @@ function CheckoutStateExplanation() {
 
 function PublishedResults({ benchmark, benchmarkState, results, resultsState, round, submission }: { benchmark: CompetitionBenchmark | null; benchmarkState: ReleaseState; results: CompetitionSubmissionResults | null; resultsState: ReleaseState; round: CompetitionRoundSummary; submission: CompetitionSubmission }) {
   const evaluationNotice = competitionSubmissionEvaluationNotice(submission, round)
+  const reviewExcluded = isCompetitionReviewExcluded(submission)
+  if (reviewExcluded || round.status === 'cancelled' || results?.incomplete) {
+    return <PendingIcpResults benchmark={benchmarkState === 'available' ? benchmark : null}>
+      {reviewExcluded ? evaluationNotice : 'This round was cancelled. Aggregate and per-ICP scores were not published.'}
+    </PendingIcpResults>
+  }
   const attributionSummary = <ScoringAttributionSummary attribution={results?.scoringAttribution ?? null} loading={resultsState === 'loading'} />
-  if (isCompetitionReviewExcluded(submission)) return <ResultFrame><InlineNotice>{evaluationNotice}</InlineNotice>{benchmarkState === 'available' && benchmark ? <div className="mt-5"><IcpList title={`Public ICPs (${benchmark.benchmarkIcpCount})`} icpSetDate={benchmark.icpSetDate} icps={benchmark.icps} scores={new Map()} /></div> : null}</ResultFrame>
-  if (round.status === 'cancelled' || results?.incomplete) return <ResultFrame><InlineNotice>This round was cancelled. Aggregate and per-ICP scores were not published.</InlineNotice>{benchmarkState === 'available' && benchmark ? <div className="mt-5"><IcpList title={`Public ICPs (${benchmark.benchmarkIcpCount})`} icpSetDate={benchmark.icpSetDate} icps={benchmark.icps} scores={new Map()} /></div> : null}</ResultFrame>
   if (benchmarkState === 'loading') return <ResultFrame>{attributionSummary}<div className="h-24 shimmer rounded-md" /></ResultFrame>
   if (benchmarkState === 'gated') return <ResultFrame>{attributionSummary}<InlineNotice>All {round.benchmarkIcpCount} ICPs become public{round.publicAt ? ` at ${formatUtc(round.publicAt)}` : ' at the scheduled release'}. Each model’s score appears when its evaluation is complete.</InlineNotice></ResultFrame>
   if (!benchmark || benchmarkState === 'error') return <ResultFrame>{attributionSummary}<InlineNotice>Published public-ICP details are temporarily unavailable.</InlineNotice></ResultFrame>
@@ -1017,7 +1033,18 @@ function PublishedResults({ benchmark, benchmarkState, results, resultsState, ro
 
 function ResultFrame({ children }: { children: ReactNode }) { return <div><h4 className="font-display text-[20px] font-medium text-[var(--platinum)]">Evaluation results</h4><div className="mt-4">{children}</div></div> }
 
-function PendingIcpResults({ benchmark, children, scores = new Map<number, number>() }: { benchmark: CompetitionBenchmark; children: ReactNode; scores?: Map<number, number> }) { return <ResultFrame><InlineNotice>{children}</InlineNotice><div className="mt-5"><IcpList title={`Public ICPs (${benchmark.benchmarkIcpCount})`} icpSetDate={benchmark.icpSetDate} icps={benchmark.icps} scores={scores} /></div></ResultFrame> }
+function PendingIcpResults({ benchmark, children, scores = new Map<number, number>() }: {
+  benchmark: CompetitionBenchmark | null
+  children: ReactNode
+  scores?: Map<number, number>
+}) {
+  return <ResultFrame>
+    <InlineNotice>{children}</InlineNotice>
+    {benchmark && <div className="mt-5">
+      <IcpList title={`Public ICPs (${benchmark.benchmarkIcpCount})`} icpSetDate={benchmark.icpSetDate} icps={benchmark.icps} scores={scores} />
+    </div>}
+  </ResultFrame>
+}
 
 function ScoringAttributionSummary({ attribution, loading = false }: { attribution: CompetitionScoringAttribution | null; loading?: boolean }) {
   const names = useContext(ValidatorNamesContext)
