@@ -1001,7 +1001,17 @@ function CheckoutStateExplanation() {
   return <p className="text-[12px] leading-relaxed text-[var(--muted-2)]">This file check was recorded when the validator started. The linked commit is the checkout’s base version (Git HEAD). Uncommitted files can include modified, staged, deleted, or untracked files; the record does not list them or show that scoring code changed. “File state not recorded” means the check was unavailable, not that files changed.</p>
 }
 
-function PublishedResults({ benchmark, benchmarkState, results, resultsState, round, submission }: { benchmark: CompetitionBenchmark | null; benchmarkState: ReleaseState; results: CompetitionSubmissionResults | null; resultsState: ReleaseState; round: CompetitionRoundSummary; submission: CompetitionSubmission }) {
+// File selection and filter edits leave the score report and its company checks unchanged.
+const PublishedResults = memo(function PublishedResults({
+  benchmark, benchmarkState, results, resultsState, round, submission,
+}: {
+  benchmark: CompetitionBenchmark | null
+  benchmarkState: ReleaseState
+  results: CompetitionSubmissionResults | null
+  resultsState: ReleaseState
+  round: CompetitionRoundSummary
+  submission: CompetitionSubmission
+}) {
   const evaluationNotice = competitionSubmissionEvaluationNotice(submission, round)
   const reviewExcluded = isCompetitionReviewExcluded(submission)
   if (reviewExcluded || round.status === 'cancelled' || results?.incomplete) {
@@ -1022,14 +1032,37 @@ function PublishedResults({ benchmark, benchmarkState, results, resultsState, ro
     const guidance = competitionEvaluationFailureGuidance(submission)
     return <PendingIcpResults benchmark={benchmark} scores={scores}>{competitionSubmissionStatusLabel(submission, round)}. {scores?.size ? `${scores.size} of ${benchmark.benchmarkIcpCount} ICPs scored. ` : ''}No complete evaluation score is available.{causes.length > 1 ? <> Recorded causes: {causes.join('; ')}.</> : null}{guidance ? <> {guidance}</> : null}</PendingIcpResults>
   }
-  if ((!submission.isBaseline || round.status !== 'published') && resultsState === 'error') return <PendingIcpResults benchmark={benchmark}>The ICPs are public. Published scores are temporarily unavailable.</PendingIcpResults>
-  if ((!submission.isBaseline || round.status !== 'published') && resultsState === 'loading') return <PendingIcpResults benchmark={benchmark}>Loading this model’s score and diagnostics.</PendingIcpResults>
-  if ((!submission.isBaseline || round.status !== 'published') && (resultsState === 'gated' || !results || results.publicIcpStatus !== 'ready')) return <PendingIcpResults benchmark={benchmark}>This model’s score and diagnostics appear when its evaluation and cost checks are complete.</PendingIcpResults>
-  const scores = submission.isBaseline && round.status === 'published'
-    ? new Map(benchmark.icps.flatMap((icp) => icp.baselineScore === null ? [] : [[icp.position, icp.baselineScore] as const]))
-    : results?.publicScores ?? new Map<number, number>()
-  return <ResultFrame><div className="mb-5 flex flex-wrap gap-5 font-mono text-[14px] text-[var(--platinum)]"><span>{round.status === 'published' ? 'Final score' : 'Provisional score'} {formatCompetitionScore(results?.finalScore ?? submission.finalScore)}</span><span>{submission.isBaseline ? `Defending champion${round.defendingChampion ? ` · ${shortId(round.defendingChampion.minerHotkey)}` : ''}` : shortId(submission.minerHotkey)}</span></div><ScoringAttributionSummary attribution={results?.scoringAttribution ?? null} /><IcpList title={`Public ICPs (${benchmark.benchmarkIcpCount})`} icpSetDate={benchmark.icpSetDate} icps={benchmark.icps} scores={scores} scoringAttribution={results?.scoringAttribution ?? null} companyDiagnostics={results?.companyDiagnostics ?? null} /></ResultFrame>
-}
+  let scores: Map<number, number>
+  if (submission.isBaseline && round.status === 'published') {
+    scores = new Map()
+    for (const icp of benchmark.icps) {
+      if (icp.baselineScore !== null) scores.set(icp.position, icp.baselineScore)
+    }
+  } else {
+    if (resultsState === 'error') return <PendingIcpResults benchmark={benchmark}>The ICPs are public. Published scores are temporarily unavailable.</PendingIcpResults>
+    if (resultsState === 'loading') return <PendingIcpResults benchmark={benchmark}>Loading this model’s score and diagnostics.</PendingIcpResults>
+    if (resultsState === 'gated' || !results || results.publicIcpStatus !== 'ready') {
+      return <PendingIcpResults benchmark={benchmark}>This model’s score and diagnostics appear when its evaluation and cost checks are complete.</PendingIcpResults>
+    }
+    scores = results.publicScores
+  }
+
+  return <ResultFrame>
+    <div className="mb-5 flex flex-wrap gap-5 font-mono text-[14px] text-[var(--platinum)]">
+      <span>{round.status === 'published' ? 'Final score' : 'Provisional score'} {formatCompetitionScore(results?.finalScore ?? submission.finalScore)}</span>
+      <span>{submission.isBaseline ? `Defending champion${round.defendingChampion ? ` · ${shortId(round.defendingChampion.minerHotkey)}` : ''}` : shortId(submission.minerHotkey)}</span>
+    </div>
+    <ScoringAttributionSummary attribution={results?.scoringAttribution ?? null} />
+    <IcpList
+      title={`Public ICPs (${benchmark.benchmarkIcpCount})`}
+      icpSetDate={benchmark.icpSetDate}
+      icps={benchmark.icps}
+      scores={scores}
+      scoringAttribution={results?.scoringAttribution ?? null}
+      companyDiagnostics={results?.companyDiagnostics ?? null}
+    />
+  </ResultFrame>
+})
 
 function ResultFrame({ children }: { children: ReactNode }) { return <div><h4 className="font-display text-[20px] font-medium text-[var(--platinum)]">Evaluation results</h4><div className="mt-4">{children}</div></div> }
 
