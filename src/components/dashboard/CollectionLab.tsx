@@ -55,20 +55,24 @@ export function CollectionLab({ active = true }: { active?: boolean }) {
 
 function CollectionStatusPanel({ active }: { active: boolean }) {
   const [status, setStatus] = useState<CollectionStatus | null>(null)
-  const [refreshFailed, setRefreshFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const [failedAttempt, setFailedAttempt] = useState<number | null>(null)
+  const refreshFailed = failedAttempt !== null
+  const retrying = refreshFailed && failedAttempt !== attempt
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (signal: AbortSignal) => {
     try {
-      const response = await fetch('/api/collection/status', { cache: 'no-store' })
+      const response = await fetch('/api/collection/status', { signal, cache: 'no-store' })
       if (!response.ok) throw new Error('Status unavailable')
       const data: unknown = await response.json()
+      if (signal.aborted) return
       if (!isCollectionStatus(data)) throw new Error('Invalid status')
       setStatus(data)
-      setRefreshFailed(false)
+      setFailedAttempt(null)
     } catch {
-      setRefreshFailed(true)
+      if (!signal.aborted) setFailedAttempt(attempt)
     }
-  }, [])
+  }, [attempt])
   useVisiblePolling(refresh, 60_000, { enabled: active })
 
   const pending = refreshFailed ? 'Unavailable' : 'Checking…'
@@ -87,12 +91,26 @@ function CollectionStatusPanel({ active }: { active: boolean }) {
         <StatusRow label="Champion rewards" value={status ? (status.champion_rewards_off ? 'Off' : 'On') : pending} />
       </dl>
       <p role="status" className="mt-4 text-xs leading-relaxed text-[var(--muted-2)]">
-        {status?.run_counts_stale
-          ? <>{refreshFailed && 'Refresh unavailable. '}Run counts delayed. Showing the last available counts.</>
-          : status ? <>{refreshFailed ? 'Refresh unavailable. Last confirmed ' : 'Updated '}<time dateTime={status.as_of}>{new Date(status.as_of).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' })} UTC</time></> : refreshFailed ? 'Live status is temporarily unavailable.' : 'Checking live status…'}
+        {statusMessage(status, refreshFailed)}
+        {refreshFailed && (
+          <button type="button" className="ml-2 underline" disabled={retrying} onClick={() => setAttempt(attempt + 1)}>
+            {retrying ? 'Retrying…' : 'Retry status'}
+          </button>
+        )}
       </p>
     </section>
   )
+}
+
+function statusMessage(status: CollectionStatus | null, refreshFailed: boolean) {
+  if (!status) return refreshFailed ? 'Live status is temporarily unavailable.' : 'Checking live status…'
+  if (status.run_counts_stale) {
+    return <>{refreshFailed && 'Refresh unavailable. '}Run counts delayed. Showing the last available counts.</>
+  }
+  const time = new Date(status.as_of).toLocaleString('en-US', {
+    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC',
+  })
+  return <>{refreshFailed ? 'Refresh unavailable. Last confirmed ' : 'Updated '}<time dateTime={status.as_of}>{time} UTC</time></>
 }
 
 function StatusRow({ label, value }: { label: string; value: string }) {
