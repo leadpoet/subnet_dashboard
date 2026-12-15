@@ -41,6 +41,7 @@ const document = {
   addEventListener(type, listener) { assert.equal(type, 'visibilitychange'); listeners.add(listener) },
   removeEventListener(type, listener) { assert.equal(type, 'visibilitychange'); listeners.delete(listener) },
 }
+const clipboard = {}
 const modules = new Map()
 let chartLoads = 0
 function load(path, extra = '') {
@@ -49,7 +50,7 @@ function load(path, extra = '') {
   vm.runInNewContext(ts.transpileModule(readFileSync(path, 'utf8') + extra, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText, {
-    module, exports: module.exports, window, document, Error, URLSearchParams, CustomEvent, AbortController,
+    module, exports: module.exports, window, document, navigator: { clipboard }, Error, URLSearchParams, CustomEvent, AbortController,
     // The renderer passes the form's named fields as a record.
     FormData: URLSearchParams,
     require: (name) => {
@@ -64,7 +65,7 @@ function load(path, extra = '') {
   modules.set(path, module.exports)
   return module.exports
 }
-const { ArenaArchive, RoundWorkspace, CompetitionHistory, CompetitionSelect } = load('src/components/dashboard/ArenaArchive.tsx', '\nexport { RoundWorkspace, CompetitionHistory, CompetitionSelect };')
+const { ArenaArchive, CopyableHotkey, RoundWorkspace, CompetitionHistory, CompetitionSelect } = load('src/components/dashboard/ArenaArchive.tsx', '\nexport { CopyableHotkey, RoundWorkspace, CompetitionHistory, CompetitionSelect };')
 const { CollectionLab } = load('src/components/dashboard/CollectionLab.tsx')
 const { DashboardClient } = load('src/components/dashboard/DashboardClient.tsx')
 const homeHtml = renderToStaticMarkup(React.createElement(DashboardClient))
@@ -144,6 +145,40 @@ async function unmount() {
 }
 
 try {
+  const { CopyKey } = load('src/app/admin/_components/AdminMetagraph.tsx', '\nexport { CopyKey };')
+  for (const keyButton of [
+    (value) => React.createElement(CopyableHotkey, { hotkey: value }),
+    (value) => React.createElement(CopyKey, { value, label: 'coldkey' }),
+  ]) {
+    const key = '5FullKeyLongerThanTheDisplayedLabel'
+    const button = () => renderer.root.findByType('button')
+    const pending = deferred()
+    const writes = []
+    clipboard.writeText = (value) => { writes.push(value); return pending.promise }
+    await act(async () => { renderer = TestRenderer.create(keyButton(key), rendererOptions) })
+    await act(async () => { button().props.onClick() })
+    assert.deepEqual(writes, [key])
+    assert.match(markup(), /Copying…/)
+    assert.equal(button().props.disabled, true)
+    await act(async () => { renderer.update(keyButton('5DifferentKey')) })
+    await act(async () => { pending.resolve() })
+    assert.doesNotMatch(markup(), /Copied/, 'an old write must not confirm the replacement key')
+    assert.equal(timers.size, 0, 'a removed key must not schedule feedback timers')
+    clipboard.writeText = async () => { throw new Error('Denied') }
+    await act(async () => { await button().props.onClick() })
+    assert.match(markup(), /Copy failed/)
+    clipboard.writeText = async () => {}
+    await act(async () => { await button().props.onClick() })
+    assert.match(markup(), /Copied/)
+    await advance(1000)
+    await act(async () => { await button().props.onClick() })
+    await advance(500)
+    assert.match(markup(), /Copied/, 'each write gets a full confirmation interval')
+    await advance(1000)
+    assert.doesNotMatch(markup(), /Copied|Copy failed/)
+    await unmount()
+  }
+
   const collection = { as_of: '2026-11-27T05:00:00Z', running_runs: 0, verified_runs: 14, paid_enrollment_open: true, champion_rewards_off: true }
   respond = () => new Response(null, { status: 503 })
   await act(async () => { renderer = TestRenderer.create(React.createElement(CollectionLab), rendererOptions) })

@@ -387,6 +387,7 @@ try {
   for (const [name, file] of [
     ['@/components/shared/ErrorBoundary', 'src/components/shared/ErrorBoundary.tsx'],
     ['@/components/shared/RetryButton', 'src/components/shared/RetryButton.tsx'],
+    ['@/components/shared/CopyButton', 'src/components/shared/CopyButton.tsx'],
     ['./ScoreHistoryPlot', 'src/components/dashboard/ScoreHistoryPlot.tsx'],
   ]) {
     const exports = {}

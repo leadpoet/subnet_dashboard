@@ -6,6 +6,7 @@ import * as Popover from '@radix-ui/react-popover'
 import * as Select from '@radix-ui/react-select'
 import { ErrorBoundary } from '@/components/shared/ErrorBoundary'
 import { RetryButton } from '@/components/shared/RetryButton'
+import { CopyButton } from '@/components/shared/CopyButton'
 import { useVisiblePolling } from '@/lib/hooks/useVisiblePolling'
 import {
   COMPANY_CHECK_LABELS,
@@ -1130,19 +1131,13 @@ function humanize(value: string): string { const normalized = value.trim().repla
 function shortId(value: string): string { return value.length > 18 ? `${value.slice(0, 9)}…${value.slice(-6)}` : value }
 /** The short hotkey copies the full one. It sits above a row's stretched button so a copy does not open the row. */
 function CopyableHotkey({ hotkey }: { hotkey: string }) {
-  const [outcome, setOutcome] = useState<'copied' | 'failed' | null>(null)
-  const resetTimer = useRef<number | undefined>(undefined)
-  useEffect(() => () => window.clearTimeout(resetTimer.current), [])
   const short = shortId(hotkey)
-  const copy = async () => {
-    let next: 'copied' | 'failed' = 'copied'
-    try { await navigator.clipboard.writeText(hotkey) } catch { next = 'failed' }
-    setOutcome(next)
-    window.clearTimeout(resetTimer.current)
-    resetTimer.current = window.setTimeout(() => setOutcome(null), 1500)
-  }
-  const message = outcome === 'copied' ? 'Copied' : outcome === 'failed' ? 'Copy failed' : null
-  return <button type="button" onClick={copy} title={hotkey} aria-label={message ?? `Copy hotkey ${short}`} className="relative z-10 inline-block rounded-sm text-left font-mono transition-colors hover:text-[var(--white)]"><span className={message ? 'invisible' : undefined}>{short}</span>{message ? <span className="absolute inset-0 whitespace-nowrap text-[var(--white)]">{message}</span> : null}</button>
+  return (
+    <CopyButton key={hotkey} value={hotkey} label={`Copy hotkey ${short}`}
+      className="z-10 rounded-sm text-left hover:text-[var(--white)] [&>[role=status]]:text-[var(--white)]">
+      {short}
+    </CopyButton>
+  )
 }
 
 function formatUtc(value: string): string { const date = new Date(value); return Number.isFinite(date.getTime()) ? `${utcDateTimeFormatter.format(date)} UTC` : value }
