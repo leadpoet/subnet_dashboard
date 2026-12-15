@@ -474,10 +474,11 @@ export function AdminMetagraph() {
               type="button"
               onClick={() => void refreshAll()}
               disabled={refreshing}
-              className="inline-flex h-8 items-center gap-2 rounded-lg border px-2.5 text-[11px] transition-colors hover:text-gold disabled:opacity-60"
+              aria-busy={refreshing}
+              className="group inline-flex h-8 items-center gap-2 rounded-lg border px-2.5 text-[11px] transition-colors hover:text-gold disabled:opacity-60"
               style={{ borderColor: 'var(--surface-border)', background: 'var(--surface)', color: 'var(--text-secondary)' }}
             >
-              <RefreshCw className={cn('h-3.5 w-3.5', refreshing ? 'animate-spin' : '')} />
+              <RefreshCw className="h-3.5 w-3.5 group-disabled:animate-spin" />
               Refresh now
             </button>
           </div>

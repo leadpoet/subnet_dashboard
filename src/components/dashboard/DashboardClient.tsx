@@ -41,7 +41,7 @@ export function DashboardClient({ initialTab = 'research-lab' }: { initialTab?: 
         </header>
 
         <Tabs.Root value={activeTab} onValueChange={selectTab}>
-          <Tabs.List aria-label="Dashboard" className="flex items-center gap-8 overflow-x-auto no-scrollbar border-b border-[var(--line)] sm:gap-10">
+          <Tabs.List aria-label="Dashboard" className="flex items-center gap-8 overflow-x-auto border-b border-[var(--line)] sm:gap-10">
             <Tabs.Trigger value="research-lab" className={triggerClass}>Collection</Tabs.Trigger>
             <Tabs.Trigger value="faq" className={triggerClass}>FAQ</Tabs.Trigger>
           </Tabs.List>

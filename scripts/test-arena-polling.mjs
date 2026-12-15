@@ -1253,8 +1253,13 @@ try {
   await act(async () => { refreshButton().props.onClick() })
   assert.deepEqual(paths(), reads.slice(0, 1), 'the pending metagraph and epoch cycle is reused')
   assert.equal(refreshButton().props.disabled, true)
+  assert.equal(refreshButton().props['aria-busy'], true, 'refresh progress must be available without animation')
+  const panelRefresh = () => renderer.root.findAllByType('button').find(b => b.children.includes('Refresh now'))
+  assert.equal(panelRefresh().props['aria-busy'], true)
   await act(async () => { pendingGraph.resolve() })
   assert.equal(refreshButton().props.disabled, false)
+  assert.equal(refreshButton().props['aria-busy'], false)
+  assert.equal(panelRefresh().props['aria-busy'], false)
 
   assert.match(markup(), /310 remaining/)
   assert.equal(timers.size, 3, 'the clock starts once a snapshot is available')
